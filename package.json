@@ -1,0 +1,1 @@
+{"dependencies":{"@supabase/supabase-js":"^2.45.0"},"description":"Registro del Taller — versión compartida (carrocería). Backend con auth propia, doble adaptador local JSON / Supabase.","name":"registro-taller-compartido","private":true,"scripts":{"dev":"node server.js","start":"node server.js"},"version":"1.0.0"}
