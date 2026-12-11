@@ -69,13 +69,30 @@ const fileStore = {
   // ---- Usuarios ----
   async createUser(u) {
     const db = loadDb();
-    const row = { id: nextId(db, 'user'), tallerId: Number(u.tallerId), name: u.name, email: String(u.email).toLowerCase(), passwordHash: u.passwordHash, role: u.role, approved: u.approved !== false, createdAt: nowIso() };
+    // tallerId puede ser null: el dueño de la aplicación no tiene taller.
+    const row = { id: nextId(db, 'user'), tallerId: u.tallerId != null ? Number(u.tallerId) : null, name: u.name, email: String(u.email).toLowerCase(), passwordHash: u.passwordHash, role: u.role, approved: u.approved !== false, createdAt: nowIso() };
     db.users.push(row); saveDb(db); return row;
   },
   async findUserByEmail(email) {
     return loadDb().users.find(u => String(u.email).toLowerCase() === String(email).toLowerCase()) || null;
   },
   async findUserById(id) { return loadDb().users.find(u => u.id === Number(id)) || null; },
+  // Dueño de la aplicación (rol 'app'): hay uno solo, la primera cuenta.
+  async findAppOwner() {
+    return loadDb().users.find(u => u.role === 'app') || null;
+  },
+  // Todos los talleres (solo el dueño de la aplicación los ve).
+  async listTalleres() {
+    return loadDb().talleres.slice().sort((a, b) => a.id - b.id);
+  },
+  // Dueño de un taller: el usuario con rol 'dueno' dentro de ese taller.
+  async findDuenoByTallerId(tallerId) {
+    return loadDb().users.find(u => Number(u.tallerId) === Number(tallerId) && u.role === 'dueno') || null;
+  },
+  // Todas las cuentas pendientes, de todos los talleres (dueño de la app).
+  async listAllPendingUsers() {
+    return loadDb().users.filter(u => u.approved === false).sort((a, b) => a.id - b.id);
+  },
   async listPendingUsers(tallerId) {
     return loadDb().users.filter(u => Number(u.tallerId) === Number(tallerId) && u.approved === false).sort((a, b) => a.id - b.id);
   },
@@ -297,11 +314,7 @@ const fileStore = {
         String(x.placas || '').toLowerCase().includes(needle) ||
         String(x.numeroSerie || '').toLowerCase().includes(needle));
     }
-    return rows.sort((a, b) => {
-      const pa = a.estado === 'pendiente' ? 0 : 1, pb = b.estado === 'pendiente' ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return b.id - a.id;
-    });
+    return sortQuotes(rows);
   },
   async getQuote(id) { return loadDb().quotes.find(x => x.id === Number(id)) || null; },
   async createQuote(q) {
@@ -312,6 +325,7 @@ const fileStore = {
       marcaModelo: q.marcaModelo || '', anio: q.anio || '', placas: q.placas || null,
       numeroSerie: q.numeroSerie || null, color: q.color || '', trabajo: q.trabajo || '',
       precio: Number(q.precio || 0), fecha: q.fecha || null, estado: q.estado || 'pendiente',
+      fechaAgendada: q.fechaAgendada || null,
       jobId: q.jobId != null ? Number(q.jobId) : null, notas: q.notas || '', createdAt: nowIso(),
     };
     db.quotes.push(row); saveDb(db); return row;
@@ -382,6 +396,19 @@ function mapAdvance(r) { return r ? { id: r.id, jobId: r.job_id != null ? Number
 function mapWait(r) { return r ? { id: r.id, jobId: r.job_id != null ? Number(r.job_id) : null, inicio: r.inicio, fin: r.fin || null, createdAt: r.created_at } : null; }
 function mapLoan(r) { return r ? { id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null, workerId: r.worker_id != null ? Number(r.worker_id) : null, persona: r.persona || '', monto: Number(r.monto || 0), fecha: r.fecha || null, createdAt: r.created_at } : null; }
 function mapLoanPayment(r) { return r ? { id: r.id, loanId: r.loan_id != null ? Number(r.loan_id) : null, monto: Number(r.monto || 0), fecha: r.fecha || null, nota: r.nota || '', createdAt: r.created_at } : null; }
+// Pendientes y agendados primero; entre agendados, por fecha de llegada.
+function sortQuotes(rows) {
+  const rank = (x) => (x.estado === 'agendado' || x.estado === 'pendiente') ? 0 : 1;
+  return rows.sort((a, b) => {
+    const ra = rank(a), rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (a.estado === 'agendado' && b.estado === 'agendado') {
+      const fa = a.fechaAgendada || '9999', fb = b.fechaAgendada || '9999';
+      if (fa !== fb) return fa < fb ? -1 : 1;
+    }
+    return b.id - a.id;
+  });
+}
 function mapQuote(r) {
   return r ? {
     id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null,
@@ -389,6 +416,7 @@ function mapQuote(r) {
     marcaModelo: r.marca_modelo || '', anio: r.anio || '', placas: r.placas || null,
     numeroSerie: r.numero_serie || null, color: r.color || '', trabajo: r.trabajo || '',
     precio: Number(r.precio || 0), fecha: r.fecha || null, estado: r.estado || 'pendiente',
+    fechaAgendada: r.fecha_agendada || null,
     jobId: r.job_id != null ? Number(r.job_id) : null, notas: r.notas || '', createdAt: r.created_at,
   } : null;
 }
@@ -429,6 +457,7 @@ function quotePatch(p) {
   if (p.precio !== undefined) out.precio = Number(p.precio || 0);
   if (p.fecha !== undefined) out.fecha = p.fecha;
   if (p.estado !== undefined) out.estado = p.estado;
+  if (p.fechaAgendada !== undefined) out.fecha_agendada = p.fechaAgendada || null;
   if (p.jobId !== undefined) out.job_id = p.jobId != null ? Number(p.jobId) : null;
   if (p.notas !== undefined) out.notas = p.notas;
   return out;
@@ -453,8 +482,9 @@ const supabaseStore = {
 
   // ---- Usuarios ----
   async createUser(u) {
+    // taller_id puede ser null: el dueño de la aplicación no tiene taller.
     const data = unwrap(await supabase().from('users').insert({
-      taller_id: Number(u.tallerId), name: u.name, email: String(u.email).toLowerCase(),
+      taller_id: u.tallerId != null ? Number(u.tallerId) : null, name: u.name, email: String(u.email).toLowerCase(),
       password_hash: u.passwordHash, role: u.role, approved: u.approved !== false,
     }).select().single(), 'Crear usuario');
     return mapUser(data);
@@ -466,6 +496,26 @@ const supabaseStore = {
   async findUserById(id) {
     const { data } = await supabase().from('users').select().eq('id', id).maybeSingle();
     return mapUser(data);
+  },
+  // Dueño de la aplicación (rol 'app'): hay uno solo, la primera cuenta.
+  async findAppOwner() {
+    const { data } = await supabase().from('users').select().eq('role', 'app').order('id').limit(1).maybeSingle();
+    return mapUser(data);
+  },
+  // Todos los talleres (solo el dueño de la aplicación los ve).
+  async listTalleres() {
+    const data = unwrap(await supabase().from('talleres').select().order('id'), 'Listar talleres');
+    return (data || []).map(mapTaller);
+  },
+  // Dueño de un taller: el usuario con rol 'dueno' dentro de ese taller.
+  async findDuenoByTallerId(tallerId) {
+    const { data } = await supabase().from('users').select().eq('taller_id', tallerId).eq('role', 'dueno').maybeSingle();
+    return mapUser(data);
+  },
+  // Todas las cuentas pendientes, de todos los talleres (dueño de la app).
+  async listAllPendingUsers() {
+    const data = unwrap(await supabase().from('users').select().eq('approved', false).order('id'), 'Listar pendientes');
+    return (data || []).map(mapUser);
   },
   async listPendingUsers(tallerId) {
     const data = unwrap(await supabase().from('users').select().eq('taller_id', tallerId).eq('approved', false).order('id'), 'Listar pendientes');
@@ -750,8 +800,9 @@ const supabaseStore = {
     }
     const data = unwrap(await query.order('id', { ascending: false }), 'Listar presupuestos');
     const rows = (data || []).map(mapQuote);
-    // Sin búsqueda: pendientes primero; con búsqueda se respeta el orden por id.
-    if (!needle) rows.sort((a, b) => ((a.estado === 'pendiente' ? 0 : 1) - (b.estado === 'pendiente' ? 0 : 1)) || (b.id - a.id));
+    // Sin búsqueda: pendientes y agendados primero; con búsqueda se
+    // respeta el orden por id.
+    if (!needle) sortQuotes(rows);
     return rows;
   },
   async getQuote(id) {
@@ -764,6 +815,7 @@ const supabaseStore = {
       marca_modelo: q.marcaModelo || '', anio: q.anio || '', placas: q.placas || null,
       numero_serie: q.numeroSerie || null, color: q.color || '', trabajo: q.trabajo || '',
       precio: Number(q.precio || 0), fecha: q.fecha || null, estado: q.estado || 'pendiente',
+      fecha_agendada: q.fechaAgendada || null,
       job_id: q.jobId != null ? Number(q.jobId) : null, notas: q.notas || '',
     }).select().single(), 'Crear presupuesto');
     return mapQuote(data);

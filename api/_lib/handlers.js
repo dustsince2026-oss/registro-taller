@@ -23,7 +23,7 @@ function ok(data, status) { return { status: status || 200, data: { ok: true, ..
 
 const ESTADOS_JOB = ['en_taller', 'esperando_partes', 'listo', 'entregado'];
 const ESTADOS_PART = ['falta', 'pedida', 'llegada'];
-const ESTADOS_QUOTE = ['pendiente', 'convertido', 'descartado'];
+const ESTADOS_QUOTE = ['pendiente', 'agendado', 'convertido', 'descartado'];
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -55,24 +55,59 @@ function cleanOrNull(v) { const s = cleanStr(v); return s ? s : null; }
 function validDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null; }
 
 // ---- Sesión y permisos ----
+// Roles:
+// - 'app': dueño de la APLICACIÓN (uno solo, la primera cuenta: Orlan).
+//   No tiene taller propio; ve TODOS los talleres, entra a cualquiera
+//   para ayudar a administrar y aprueba cuentas/talleres nuevos.
+// - 'dueno': dueño de UN taller (quien lo crea). Aprueba a los miembros
+//   de su propio taller (los que entran con su código de 6 caracteres).
+// - 'patron': miembro de un taller (entra con el código del taller).
+//   Ve lo mismo que el dueño de su taller, sin aprobar a nadie.
 async function currentUser(store, token) {
   const id = verifyToken(token);
   if (!id) return null;
   return store.findUserById(id);
 }
+function isAppOwner(user) { return !!user && user.role === 'app'; }
 function requireAuth(user) {
   if (!user) throw err(401, 'Inicia sesión para continuar.');
-  if (user.approved === false) throw err(403, 'Tu cuenta está pendiente de aprobación por el dueño del taller.');
+  if (user.approved === false) throw err(403, 'Tu cuenta está pendiente de aprobación.');
   return user;
 }
-function requireDueno(user) {
+// Quién puede aprobar cuentas: el dueño de la aplicación (a cualquiera)
+// o el dueño de un taller (a los miembros de su propio taller).
+function requireApprover(user) {
   requireAuth(user);
-  if (user.role !== 'dueno') throw err(403, 'Solo el dueño del taller puede hacer eso.');
+  if (user.role !== 'app' && user.role !== 'dueno') throw err(403, 'Solo el dueño de la aplicación o el dueño del taller puede aprobar cuentas.');
   return user;
 }
-async function tallerOf(store, user) {
-  return store.findTallerById(user.tallerId);
+// Taller con su dueño: para el encabezado ("Taller · Nombre (dueño)").
+// El dueño del taller es el usuario con rol 'dueno' dentro de ese taller.
+async function tallerWithDueno(store, tallerId) {
+  if (tallerId == null) return null;
+  const taller = await store.findTallerById(tallerId);
+  if (!taller) return null;
+  const dueno = await store.findDuenoByTallerId(taller.id);
+  return { id: taller.id, nombre: taller.nombre, codigo: taller.codigo, duenoId: dueno ? dueno.id : null, duenoNombre: dueno ? dueno.name : '' };
 }
+// Taller efectivo de la petición: el dueño de la aplicación no tiene
+// taller propio; entra a un taller pasándolo como tallerId (body o
+// query). Los demás usuarios siempre trabajan en su propio taller.
+// Devuelve una copia del usuario con el tallerId efectivo, para que
+// TODAS las comprobaciones de abajo (assertSameTaller, etc.) sigan
+// funcionando sin tocar cada endpoint.
+async function scopedUser(store, user, req) {
+  if (!user) return null;
+  if (user.role !== 'app') return user;
+  const tid = Number((req.body && req.body.tallerId) || (req.query && req.query.tallerId) || 0);
+  if (!tid) return { ...user, tallerId: null };
+  const taller = await store.findTallerById(tid);
+  if (!taller) throw err(404, 'Taller no encontrado.');
+  return { ...user, tallerId: tid };
+}
+// Rutas que el dueño de la aplicación puede usar sin haber elegido un
+// taller (todo lo demás exige un taller seleccionado).
+const GLOBAL_ROUTES = new Set(['auth-register', 'auth-login', 'auth-status', 'auth-app-status', 'list-talleres', 'list-pending-users', 'approve-user']);
 // Un recurso pertenece al taller del usuario o no existe / no es suyo.
 function assertSameTaller(user, tallerId, what) {
   if (tallerId == null || Number(tallerId) !== Number(user.tallerId)) throw err(403, (what || 'El recurso') + ' pertenece a otro taller.');
@@ -101,7 +136,7 @@ async function assertWorker(store, user, workerId) {
   assertSameTaller(user, w.tallerId, 'El trabajador');
   return w;
 }
-async function jobChildren(store, job, token) {
+async function jobChildren(store, job, token, viewUser) {
   const [parts, photos, extras, advances, waits] = await Promise.all([
     store.listParts(job.id), store.listPhotos(job.id), store.listExtras(job.id),
     store.listAdvances(job.id), store.listWaits(job.id),
@@ -110,8 +145,11 @@ async function jobChildren(store, job, token) {
   for (const p of photos) {
     let url = await store.photoUrl(p);
     // En local la foto se sirve por /api/photo-file y el token va en la
-    // URL (un <img> no manda el header Bearer).
+    // URL (un <img> no manda el header Bearer). El dueño de la aplicación
+    // además pasa el taller que está viendo (tallerId), porque en local
+    // no tiene taller propio.
     if (store.kind === 'file' && token) url += '&token=' + encodeURIComponent(token);
+    if (store.kind === 'file' && viewUser && viewUser.role === 'app' && viewUser.tallerId) url += '&tallerId=' + encodeURIComponent(viewUser.tallerId);
     photosConUrl.push({ ...p, url });
   }
   const hoy = todayStr();
@@ -170,6 +208,16 @@ async function applyJobStatus(store, job, nuevo) {
 }
 
 // ================= Auth y aprobación =================
+// Registro: nombre, correo, contraseña. Tres caminos:
+// 1. Con codigoTaller: se une a ese taller como 'patron',
+//    approved=false (pendiente). Lo aprueba el dueño de ese taller
+//    (o el dueño de la aplicación).
+// 2. Sin código y TODAVÍA NO HAY dueño de la aplicación: esta es la
+//    primera cuenta de la plataforma → queda como 'app' (dueño de la
+//    aplicación), approved=true, SIN taller. No crea taller.
+// 3. Sin código y ya hay dueño de la aplicación: crea un taller nuevo
+//    y queda como 'dueno' (dueño del taller), approved=false
+//    (pendiente). Lo aprueba el dueño de la aplicación en "Aprobaciones".
 async function register(store, b) {
   const name = cleanStr(b.name);
   const email = cleanStr(b.email).toLowerCase();
@@ -184,7 +232,14 @@ async function register(store, b) {
     const taller = await store.findTallerByCodigo(codigoTaller);
     if (!taller) throw err(400, 'Código de taller no válido. Pídele el código al dueño del taller.');
     const user = await store.createUser({ tallerId: taller.id, name, email, passwordHash: hashPassword(password), role: 'patron', approved: false });
-    return ok({ pending: true, message: 'Cuenta creada. Quedaste pendiente de aprobación por el dueño del taller.', user: publicUser(user, taller) });
+    const tallerInfo = await tallerWithDueno(store, taller.id);
+    return ok({ pending: true, message: 'Cuenta creada. Quedó pendiente de aprobación por el dueño del taller.', user: publicUser(user, tallerInfo) });
+  }
+  const appOwner = await store.findAppOwner();
+  if (!appOwner) {
+    // Primera cuenta de la plataforma: dueño de la aplicación.
+    const user = await store.createUser({ tallerId: null, name, email, passwordHash: hashPassword(password), role: 'app', approved: true });
+    return ok({ token: signToken(user.id), user: publicUser(user, null), isAppOwner: true, taller: null, message: 'Cuenta creada. Eres el dueño de la aplicación.' });
   }
   const tallerNombre = cleanStr(b.tallerNombre);
   if (!tallerNombre) throw err(400, 'Escribe el nombre del taller.');
@@ -195,8 +250,9 @@ async function register(store, b) {
   }
   if (!codigo) throw err(500, 'No se pudo generar el código del taller. Inténtalo de nuevo.');
   const taller = await store.createTaller({ nombre: tallerNombre, codigo });
-  const user = await store.createUser({ tallerId: taller.id, name, email, passwordHash: hashPassword(password), role: 'dueno', approved: true });
-  return ok({ token: signToken(user.id), user: publicUser(user, taller), codigoTaller: taller.codigo, taller: { id: taller.id, nombre: taller.nombre, codigo: taller.codigo } });
+  const user = await store.createUser({ tallerId: taller.id, name, email, passwordHash: hashPassword(password), role: 'dueno', approved: false });
+  const tallerInfo = await tallerWithDueno(store, taller.id);
+  return ok({ pending: true, message: 'Cuenta creada. Quedó pendiente de aprobación por el dueño de la aplicación.', user: publicUser(user, tallerInfo), taller: tallerInfo });
 }
 
 async function login(store, b) {
@@ -207,34 +263,73 @@ async function login(store, b) {
     throw err(401, 'Correo o contraseña incorrectos.');
   }
   if (user.approved === false) {
-    return { status: 200, data: { ok: false, reason: 'pending', error: 'Tu cuenta está pendiente de aprobación por el dueño del taller.' } };
+    return { status: 200, data: { ok: false, reason: 'pending', error: 'Tu cuenta está pendiente de aprobación.' } };
   }
-  const taller = await tallerOf(store, user);
-  return ok({ token: signToken(user.id), user: publicUser(user, taller) });
+  const taller = await tallerWithDueno(store, user.tallerId);
+  return ok({ token: signToken(user.id), user: publicUser(user, taller), isAppOwner: isAppOwner(user), taller });
 }
 
-async function authStatus(store, token) {
-  const user = await currentUser(store, token);
+// Sesión: el usuario ya viene con el taller efectivo (scopedUser en
+// dispatch). Devuelve el taller con su dueño, para el encabezado
+// ("Taller · Nombre (dueño)").
+async function authStatus(store, user) {
   if (!user) throw err(401, 'Inicia sesión para continuar.');
-  const taller = await tallerOf(store, user);
-  return ok({ user: publicUser(user, taller), pending: user.approved === false });
+  const taller = await tallerWithDueno(store, user.tallerId);
+  return ok({ user: publicUser(user, taller), pending: user.approved === false, isAppOwner: isAppOwner(user), taller });
+}
+
+// ¿Ya hay dueño de la aplicación? (público: el formulario de registro
+// lo usa para saber si la primera cuenta será la del dueño de la app).
+async function authAppStatus(store) {
+  const owner = await store.findAppOwner();
+  return ok({ hasAppOwner: !!owner });
+}
+
+// Todos los talleres (solo el dueño de la aplicación).
+async function listTalleres(store, user) {
+  requireAuth(user);
+  if (!isAppOwner(user)) throw err(403, 'Solo el dueño de la aplicación ve todos los talleres.');
+  const rows = await store.listTalleres();
+  const out = [];
+  for (const t of rows) out.push(await tallerWithDueno(store, t.id));
+  return ok({ talleres: out });
 }
 
 async function listPendingUsers(store, user) {
-  requireDueno(user);
+  requireApprover(user);
+  if (isAppOwner(user)) {
+    // El dueño de la aplicación ve TODAS las cuentas pendientes:
+    // dueños de talleres nuevos y patrones que se unieron con código.
+    const rows = await store.listAllPendingUsers();
+    const talleres = await store.listTalleres();
+    const byId = new Map(talleres.map(t => [Number(t.id), t]));
+    return ok({ users: rows.map(u => {
+      const t = u.tallerId != null ? byId.get(Number(u.tallerId)) : null;
+      return publicUser(u, t);
+    }) });
+  }
+  // El dueño de un taller ve solo los pendientes de SU taller.
   const rows = await store.listPendingUsers(user.tallerId);
-  const taller = await tallerOf(store, user);
+  const taller = await tallerWithDueno(store, user.tallerId);
   return ok({ users: rows.map(u => publicUser(u, taller)) });
 }
 
 async function approveUser(store, user, b) {
-  requireDueno(user);
+  requireApprover(user);
   const targetId = Number(b.userId);
   if (!targetId) throw err(400, 'Falta el usuario.');
   const target = await store.findUserById(targetId);
   if (!target) throw err(404, 'Usuario no encontrado.');
-  assertSameTaller(user, target.tallerId, 'El usuario');
-  if (target.role === 'dueno') throw err(400, 'El dueño no necesita aprobación.');
+  if (target.role === 'app') throw err(400, 'El dueño de la aplicación no necesita aprobación.');
+  if (isAppOwner(user)) {
+    // El dueño de la aplicación aprueba a cualquiera: al dueño de un
+    // taller nuevo y a los patrones que se unieron con código.
+  } else {
+    // El dueño de un taller solo aprueba miembros de SU taller, y
+    // nunca a otro dueño de taller (eso lo aprueba el dueño de la app).
+    assertSameTaller(user, target.tallerId, 'El usuario');
+    if (target.role === 'dueno') throw err(400, 'Al dueño de un taller lo aprueba el dueño de la aplicación.');
+  }
   if (b.approve === false || b.approve === 'false') {
     await store.deleteUser(target.id);
     return ok({ approved: false, rejected: true, message: 'Solicitud rechazada.' });
@@ -248,7 +343,7 @@ async function listJobs(store, user, token) {
   requireAuth(user);
   const jobs = await store.listJobs(user.tallerId);
   const out = [];
-  for (const j of jobs) out.push(await jobChildren(store, j, token));
+  for (const j of jobs) out.push(await jobChildren(store, j, token, user));
   return ok({ jobs: out });
 }
 
@@ -284,7 +379,7 @@ async function createJob(store, user, b) {
     fechaAsignacion: validDate(b.fechaAsignacion),
     notas: cleanStr(b.notas),
   });
-  return ok({ job: await jobChildren(store, job, null) }, 201);
+  return ok({ job: await jobChildren(store, job, null, user) }, 201);
 }
 
 function jobPatchFromBody(b) {
@@ -326,7 +421,7 @@ async function updateJob(store, user, b, token) {
     delete patch.estado;
   }
   if (Object.keys(patch).length) updated = await store.updateJob(job.id, patch);
-  return ok({ job: await jobChildren(store, updated, token) });
+  return ok({ job: await jobChildren(store, updated, token, user) });
 }
 
 async function deleteJob(store, user, b) {
@@ -345,7 +440,7 @@ async function deleteJob(store, user, b) {
 async function getJob(store, user, b, token) {
   requireAuth(user);
   const job = await assertJob(store, user, b.id);
-  return ok({ job: await jobChildren(store, job, token) });
+  return ok({ job: await jobChildren(store, job, token, user) });
 }
 
 async function setJobStatus(store, user, b, token) {
@@ -353,7 +448,7 @@ async function setJobStatus(store, user, b, token) {
   if (!ESTADOS_JOB.includes(b.estado)) throw err(400, 'Estado no válido.');
   const job = await assertJob(store, user, b.id);
   const updated = b.estado === job.estado ? job : await applyJobStatus(store, job, b.estado);
-  return ok({ job: await jobChildren(store, updated, token) });
+  return ok({ job: await jobChildren(store, updated, token, user) });
 }
 
 async function startWait(store, user, b, token) {
@@ -363,7 +458,7 @@ async function startWait(store, user, b, token) {
   const open = await store.getOpenWait(job.id);
   if (open) throw err(400, 'Ya hay un periodo de espera abierto para este carro.');
   await store.addWait({ jobId: job.id, inicio: todayStr(), fin: null });
-  return ok({ job: await jobChildren(store, job, token) });
+  return ok({ job: await jobChildren(store, job, token, user) });
 }
 
 async function endWait(store, user, b, token) {
@@ -375,7 +470,7 @@ async function endWait(store, user, b, token) {
   const updated = job.estado === 'esperando_partes'
     ? await store.updateJob(job.id, { estado: 'en_taller' })
     : job;
-  return ok({ job: await jobChildren(store, updated, token) });
+  return ok({ job: await jobChildren(store, updated, token, user) });
 }
 
 // ================= Partes =================
@@ -385,7 +480,7 @@ async function addPart(store, user, b, token) {
   const nombre = cleanStr(b.nombre);
   if (!nombre) throw err(400, 'Escribe el nombre de la parte.');
   const part = await store.addPart({ jobId: job.id, nombre, estado: 'falta' });
-  return ok({ part, job: await jobChildren(store, job, token) }, 201);
+  return ok({ part, job: await jobChildren(store, job, token, user) }, 201);
 }
 async function setPartStatus(store, user, b, token) {
   requireAuth(user);
@@ -394,7 +489,7 @@ async function setPartStatus(store, user, b, token) {
   if (!part) throw err(404, 'Parte no encontrada.');
   const job = await assertJob(store, user, part.jobId);
   const updated = await store.updatePart(part.id, { estado: b.estado });
-  return ok({ part: updated, job: await jobChildren(store, job, token) });
+  return ok({ part: updated, job: await jobChildren(store, job, token, user) });
 }
 async function removePart(store, user, b) {
   requireAuth(user);
@@ -428,7 +523,8 @@ async function addPhoto(store, user, b, req, token) {
   const photo = await store.createPhoto({ jobId: job.id, tallerId: user.tallerId, nota: cleanStr(b.nota), mimeType, ext, buffer });
   let url = await store.photoUrl(photo);
   if (store.kind === 'file' && token) url += '&token=' + encodeURIComponent(token);
-  return ok({ photo: { ...photo, url }, job: await jobChildren(store, job, token) }, 201);
+  if (store.kind === 'file' && user.role === 'app' && user.tallerId) url += '&tallerId=' + encodeURIComponent(user.tallerId);
+  return ok({ photo: { ...photo, url }, job: await jobChildren(store, job, token, user) }, 201);
 }
 async function deletePhoto(store, user, b) {
   requireAuth(user);
@@ -459,7 +555,7 @@ async function addExtra(store, user, b, token) {
   const costo = num(b.costo, 0);
   if (costo < 0) throw err(400, 'El costo no puede ser negativo.');
   const extra = await store.addExtra({ jobId: job.id, descripcion, costo });
-  return ok({ extra, job: await jobChildren(store, job, token) }, 201);
+  return ok({ extra, job: await jobChildren(store, job, token, user) }, 201);
 }
 async function removeExtra(store, user, b) {
   requireAuth(user);
@@ -572,7 +668,7 @@ async function assignWorker(store, user, b, token) {
   }
   if (b.pagoTrabajador !== undefined) patch.pagoTrabajador = num(b.pagoTrabajador, 0);
   const updated = await store.updateJob(job.id, patch);
-  return ok({ job: await jobChildren(store, updated, token) });
+  return ok({ job: await jobChildren(store, updated, token, user) });
 }
 
 // ================= Adelantos =================
@@ -582,7 +678,7 @@ async function addAdvance(store, user, b, token) {
   const monto = num(b.monto, 0);
   if (monto <= 0) throw err(400, 'El adelanto debe ser mayor a $0.');
   const advance = await store.addAdvance({ jobId: job.id, monto, fecha: validDate(b.fecha) || todayStr(), nota: cleanStr(b.nota) });
-  return ok({ advance, job: await jobChildren(store, job, token) }, 201);
+  return ok({ advance, job: await jobChildren(store, job, token, user) }, 201);
 }
 async function removeAdvance(store, user, b) {
   requireAuth(user);
@@ -655,6 +751,11 @@ async function createQuote(store, user, b) {
   const clienteNombre = cleanStr(b.clienteNombre);
   if (!clienteNombre) throw err(400, 'Escribe el nombre del cliente.');
   // Placas y numeroSerie opcionales, igual que en los carros.
+  // outcome: qué sigue con este carro — 'se_queda' | 'agendado' | 'en_espera'.
+  const outcome = String(b.outcome || b.resultado || 'en_espera');
+  if (!['se_queda', 'agendado', 'en_espera'].includes(outcome)) throw err(400, 'Opción de presupuesto no válida.');
+  const fechaAgendada = validDate(b.fechaAgendada);
+  if (outcome === 'agendado' && !fechaAgendada) throw err(400, 'Elige la fecha en que traerán el carro.');
   const quote = await store.createQuote({
     tallerId: user.tallerId,
     clienteNombre,
@@ -667,9 +768,21 @@ async function createQuote(store, user, b) {
     trabajo: cleanStr(b.trabajo),
     precio: num(b.precio, 0),
     fecha: validDate(b.fecha) || todayStr(),
-    estado: 'pendiente',
+    estado: outcome === 'agendado' ? 'agendado' : 'pendiente',
+    fechaAgendada: outcome === 'agendado' ? fechaAgendada : null,
     notas: cleanStr(b.notas),
   });
+  // "Se queda al trabajo": el carro entra al taller de una vez.
+  if (outcome === 'se_queda') {
+    const hoy = todayStr();
+    const job = await createJobFromQuote(store, quote, {
+      fechaIngreso: validDate(b.fechaIngreso) || hoy,
+      fechaSalidaEstimada: validDate(b.fechaSalidaEstimada) || addDaysStr(hoy, 7),
+      anticipo: num(b.anticipo, 0),
+    });
+    await store.updateQuote(quote.id, { estado: 'convertido', jobId: job.id });
+    return ok({ quote: await store.getQuote(quote.id), job: await jobChildren(store, job, null, user) }, 201);
+  }
   return ok({ quote }, 201);
 }
 function quotePatchFromBody(b) {
@@ -685,6 +798,7 @@ function quotePatchFromBody(b) {
   if (b.precio !== undefined) p.precio = num(b.precio, 0);
   if (b.fecha !== undefined) p.fecha = validDate(b.fecha);
   if (b.estado !== undefined) p.estado = b.estado;
+  if (b.fechaAgendada !== undefined) p.fechaAgendada = b.fechaAgendada === null ? null : validDate(b.fechaAgendada);
   if (b.notas !== undefined) p.notas = cleanStr(b.notas);
   return p;
 }
@@ -695,7 +809,18 @@ async function updateQuote(store, user, b) {
   if (patch.clienteNombre !== undefined && !patch.clienteNombre) throw err(400, 'Escribe el nombre del cliente.');
   if (patch.estado !== undefined) {
     if (!ESTADOS_QUOTE.includes(patch.estado)) throw err(400, 'Estado de presupuesto no válido.');
-    if (patch.estado === 'convertido' && quote.estado !== 'convertido') throw err(400, 'Para convertir usa "Pasar al taller".');
+    if (patch.estado === 'convertido' && quote.estado !== 'convertido') throw err(400, 'Para convertir usa "Ya llegó: ingresarlo al taller".');
+    // Agendado exige fecha (la del parche o la que ya tenía el presupuesto).
+    if (patch.estado === 'agendado') {
+      const fecha = patch.fechaAgendada || quote.fechaAgendada;
+      if (!fecha) throw err(400, 'Falta la fecha en que traerán el carro.');
+      if (patch.fechaAgendada === undefined) patch.fechaAgendada = fecha;
+    }
+    // Al volver a "En espera" se borra la fecha agendada.
+    if (patch.estado === 'pendiente') patch.fechaAgendada = null;
+  }
+  if (patch.fechaAgendada !== undefined && patch.fechaAgendada !== null && (patch.estado || quote.estado) !== 'agendado') {
+    throw err(400, 'La fecha agendada solo aplica a presupuestos agendados.');
   }
   const updated = await store.updateQuote(quote.id, patch);
   return ok({ quote: updated });
@@ -706,20 +831,20 @@ async function deleteQuote(store, user, b) {
   await store.deleteQuote(quote.id);
   return ok({ deleted: true });
 }
-async function convertQuote(store, user, b, token) {
-  requireAuth(user);
-  const quote = await assertQuote(store, user, b.id);
-  if (quote.estado !== 'pendiente') throw err(400, 'Este presupuesto ya no está pendiente.');
+// Crea el trabajo (carro) a partir de un presupuesto, con los datos del
+// presupuesto (cliente, carro, trabajo, precio). Lo usan convertQuote y
+// createQuote cuando el carro "se queda al trabajo" desde el inicio.
+async function createJobFromQuote(store, quote, opts) {
   const hoy = todayStr();
-  const fechaIngreso = validDate(b.fechaIngreso) || hoy;
-  const fechaSalidaEstimada = validDate(b.fechaSalidaEstimada) || addDaysStr(hoy, 7);
+  const fechaIngreso = validDate(opts.fechaIngreso) || hoy;
+  const fechaSalidaEstimada = validDate(opts.fechaSalidaEstimada) || addDaysStr(hoy, 7);
   // La fecha del presupuesto y el año quedan en las notas del carro.
   const notasExtra = [];
   if (quote.anio) notasExtra.push('Año: ' + quote.anio);
   if (quote.fecha) notasExtra.push('Presupuesto del ' + quote.fecha + '.');
   const notas = [cleanStr(quote.notas), ...notasExtra].filter(Boolean).join(' ');
-  const job = await store.createJob({
-    tallerId: user.tallerId,
+  return store.createJob({
+    tallerId: quote.tallerId,
     clienteNombre: quote.clienteNombre,
     clienteTelefono: quote.clienteTelefono,
     placas: quote.placas,
@@ -732,13 +857,30 @@ async function convertQuote(store, user, b, token) {
     fechaSalidaEstimada,
     estado: 'en_taller',
     presupuesto: Number(quote.precio || 0),
-    anticipo: 0,
+    anticipo: num(opts.anticipo, 0),
     trabajadorId: null,
     pagoTrabajador: 0,
     notas,
   });
+}
+async function convertQuote(store, user, b, token) {
+  requireAuth(user);
+  const quote = await assertQuote(store, user, b.id);
+  // Se puede ingresar un presupuesto "En espera" o uno "Agendado".
+  // Un agendado solo se puede ingresar a partir del día de la cita:
+  // el botón del frontend llega desactivado antes, y el servidor
+  // también lo valida por fecha (defensa en profundidad).
+  if (quote.estado !== 'pendiente' && quote.estado !== 'agendado') throw err(400, 'Este presupuesto ya no está pendiente.');
+  if (quote.estado === 'agendado' && quote.fechaAgendada && todayStr() < String(quote.fechaAgendada).slice(0, 10)) {
+    throw err(400, 'Este carro está agendado para el ' + String(quote.fechaAgendada).slice(0, 10) + '. La opción de ingresarlo se activa ese día.');
+  }
+  const job = await createJobFromQuote(store, quote, {
+    fechaIngreso: b.fechaIngreso,
+    fechaSalidaEstimada: b.fechaSalidaEstimada,
+    anticipo: b.anticipo,
+  });
   await store.updateQuote(quote.id, { estado: 'convertido', jobId: job.id });
-  return ok({ job: await jobChildren(store, job, token) });
+  return ok({ job: await jobChildren(store, job, token, user) });
 }
 
 // ================= Resumen =================
@@ -773,12 +915,20 @@ async function dispatch(route, req) {
     if (store.kind === 'file' && process.env.VERCEL) {
       throw err(500, 'Falta configurar SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY en Vercel.');
     }
-    const user = await currentUser(store, req.token);
+    const rawUser = await currentUser(store, req.token);
+    // El dueño de la aplicación entra a un taller pasándolo como
+    // tallerId; los demás siempre trabajan en su propio taller.
+    const user = await scopedUser(store, rawUser, req);
+    if (rawUser && rawUser.role === 'app' && user.tallerId == null && !GLOBAL_ROUTES.has(route)) {
+      throw err(400, 'Elige un taller para administrarlo.');
+    }
     const b = req.body || {};
     switch (route) {
       case 'auth-register': return register(store, b);
       case 'auth-login': return login(store, b);
-      case 'auth-status': return authStatus(store, req.token);
+      case 'auth-status': return authStatus(store, user);
+      case 'auth-app-status': return authAppStatus(store);
+      case 'list-talleres': return listTalleres(store, user);
       case 'list-pending-users': return listPendingUsers(store, user);
       case 'approve-user': return approveUser(store, user, b);
       case 'list-jobs': return listJobs(store, user, req.token);
