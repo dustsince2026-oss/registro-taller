@@ -44,6 +44,17 @@ function carIdLabel(job) {
 
 const ESTADOS = { en_taller: 'En taller', esperando_partes: 'Esperando partes', listo: 'Listo', entregado: 'Entregado' };
 const PART_ESTADOS = { falta: 'Falta', pedida: 'Pedida', llegada: 'Llegó' };
+const QUOTE_ESTADOS = { pendiente: 'En espera', agendado: 'Agendado', convertido: 'Convertido', descartado: 'Descartado' };
+/* ¿Se puede ingresar ya el carro de este presupuesto? En espera: siempre.
+   Agendado: solo a partir del día de la cita (ese día en adelante). */
+function quoteCheckInActive(q) {
+  const estado = pick(q, 'estado', 'estado');
+  if (estado === 'agendado') {
+    const f = pick(q, 'fechaAgendada', 'fecha_agendada');
+    return !!f && todayISO() >= String(f).slice(0, 10);
+  }
+  return estado === 'pendiente';
+}
 
 /* ---------------- Estado ---------------- */
 const state = {
@@ -51,13 +62,27 @@ const state = {
   user: null, taller: null,
   jobs: [], workers: [], loans: [], quotes: [], pending: [],
   currentJob: null, currentWorkerId: null, workersSeeded: false,
+  // Dueño de la aplicación: no tiene taller propio; entra a un taller
+  // eligiéndolo (viewTallerId) y el servidor filtra por ese taller.
+  isAppOwner: false, viewTallerId: null, talleres: [],
 };
+/* ¿Ya existe un dueño de la aplicación? Si no, la primera cuenta que
+   se cree será la del dueño de la aplicación (no crea taller). */
+let hasAppOwner = true;
+/* Rutas que el dueño de la aplicación usa sin taller elegido. */
+const NO_SCOPE = new Set(['auth-status', 'auth-login', 'auth-register', 'auth-app-status', 'list-talleres', 'list-pending-users', 'approve-user']);
 
 /* ---------------- API ---------------- */
 async function api(name, body, opts = {}) {
   const headers = {};
   if (!opts.form) headers['Content-Type'] = 'application/json';
   if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  // El dueño de la aplicación trabaja dentro del taller elegido: el
+  // servidor filtra por ese tallerId. Sin taller elegido no se inyecta.
+  if (state.isAppOwner && state.viewTallerId && !NO_SCOPE.has(name)) {
+    if (opts.form) body.append('tallerId', String(state.viewTallerId));
+    else body = Object.assign({}, body || {}, { tallerId: state.viewTallerId });
+  }
   let res;
   try {
     res = await fetch('/api/' + name, {
@@ -102,24 +127,61 @@ function showAuthTab(which) {
   $('tab-register').classList.toggle('active', which === 'register');
   $('form-login').classList.toggle('hidden', which !== 'login');
   $('form-register').classList.toggle('hidden', which !== 'register');
+  if (which === 'register') checkAppOwner();
 }
 function toggleTallerName() {
   const hasCode = $('reg-code').value.trim() !== '';
-  $('wrap-taller-name').classList.toggle('hidden', hasCode);
-  $('reg-taller').required = !hasCode;
+  // El campo "nombre del taller" solo se pide cuando se va a crear un
+  // taller nuevo: sin código Y ya existe dueño de la aplicación. Si
+  // todavía no hay dueño de la aplicación, esta cuenta será la del
+  // dueño de la app y no crea taller.
+  const showName = !hasCode && hasAppOwner;
+  $('wrap-taller-name').classList.toggle('hidden', !showName);
+  $('reg-taller').required = showName;
+  $('reg-app-owner-note').classList.toggle('hidden', hasAppOwner || hasCode);
+}
+async function checkAppOwner() {
+  try {
+    const data = await api('auth-app-status', {});
+    hasAppOwner = data.hasAppOwner !== false;
+  } catch (e) { hasAppOwner = true; /* si falla, pedir taller como antes */ }
+  toggleTallerName();
 }
 function showApp() {
   $('screen-auth').classList.add('hidden');
   $('screen-app').classList.remove('hidden');
   const u = state.user || {};
   const t = state.taller || {};
-  $('header-user').textContent = (t.nombre || t.name || 'Taller') + ' · ' + (u.name || u.nombre || '') + (u.role === 'dueno' ? ' (dueño)' : u.role === 'patron' ? ' (patrón)' : '');
-  const isDueno = u.role === 'dueno';
-  $('btn-approvals').classList.toggle('hidden', !isDueno);
-  if (isDueno) refreshPendingBadge();
+  const isApp = u.role === 'app' || state.isAppOwner;
+  // Encabezado: nombre del taller + nombre de SU dueño (dueño).
+  // El dueño del taller es quien lo creó; el dueño de la aplicación
+  // (Orlan) entra a ayudar, pero el que dice "(dueño)" es el del taller.
+  const duenoNombre = t.duenoNombre || t.dueno_nombre || '';
+  if (isApp && !state.viewTallerId) {
+    $('header-user').textContent = 'Dueño de la aplicación';
+  } else {
+    const nombreTaller = t.nombre || t.name || 'Taller';
+    const nombreDueno = duenoNombre || (u.name || u.nombre || '');
+    const etiqueta = u.role === 'patron' ? ' (patrón)' : ' (dueño)';
+    $('header-user').textContent = nombreTaller + ' · ' + nombreDueno + (duenoNombre ? ' (dueño)' : etiqueta);
+  }
+  $('btn-approvals').classList.toggle('hidden', !(u.role === 'dueno' || isApp));
+  $('btn-talleres').classList.toggle('hidden', !isApp);
+  if (u.role === 'dueno' || isApp) refreshPendingBadge();
+  // Código del taller (para compartirlo e invitar miembros): lo ve el
+  // dueño del taller y el dueño de la aplicación cuando está dentro.
+  const codeEl = $('taller-code-line');
+  if (codeEl) {
+    const code = (u.codigoTaller || u.codigo_taller || t.codigo || '').toString().trim();
+    if (code && (u.role === 'dueno' || isApp)) codeEl.textContent = 'Código del taller: ' + code + ' · Compártelo para que alguien se una a tu taller.';
+    else codeEl.textContent = '';
+  }
+  // El dueño de la aplicación, sin taller elegido, ve la lista de
+  // talleres para entrar a uno; no tiene sentido mostrarle Carros vacío.
+  if (isApp && !state.viewTallerId) showTalleres();
 }
 function showLogin() {
-  state.user = null; state.taller = null;
+  state.user = null; state.taller = null; state.viewTallerId = null; state.isAppOwner = false; state.talleres = [];
   $('screen-app').classList.add('hidden');
   $('screen-auth').classList.remove('hidden');
   $('login-pending').classList.add('hidden');
@@ -142,8 +204,9 @@ async function doLogin(e) {
     localStorage.setItem(TOKEN_KEY, data.token);
     state.user = data.user || data.usuario || null;
     state.taller = data.taller || null;
+    state.isAppOwner = !!data.isAppOwner || (state.user && state.user.role === 'app');
     await loadSession();
-    switchTab('carros');
+    if (!(state.isAppOwner && !state.viewTallerId)) switchTab('carros');
   } catch (err) {
     if (err.message && /pendiente/i.test(err.message)) { $('login-pending').classList.remove('hidden'); return; }
     $('login-error').textContent = err.message;
@@ -162,8 +225,12 @@ async function doRegister(e) {
   else { payload.tallerNombre = $('reg-taller').value.trim(); payload.nombreTaller = payload.tallerNombre; payload.taller = payload.tallerNombre; }
   try {
     const data = await api('auth-register', payload);
-    if (data.ok === false && data.reason === 'pending') {
-      $('register-ok').textContent = 'Cuenta creada. Quedó pendiente de aprobación por el dueño del taller.';
+    // Cuenta pendiente: el dueño de la aplicación (o el dueño del
+    // taller, si se unió con código) debe aprobarla primero.
+    if (data.pending) {
+      let msg = data.message || 'Cuenta creada. Quedó pendiente de aprobación.';
+      if (data.taller && data.taller.codigo) msg += ' Tu código de taller es ' + data.taller.codigo + '. Apúntalo: lo necesitarás para invitar a más miembros a tu taller.';
+      $('register-ok').textContent = msg;
       $('register-ok').classList.remove('hidden');
       return;
     }
@@ -172,27 +239,45 @@ async function doRegister(e) {
       localStorage.setItem(TOKEN_KEY, data.token);
       state.user = data.user || data.usuario || null;
       state.taller = data.taller || null;
-      if (data.codigoTaller || data.codigo_taller) {
+      state.isAppOwner = !!data.isAppOwner || (state.user && state.user.role === 'app');
+      if (data.isAppOwner) {
+        $('register-ok').textContent = 'Cuenta creada. Eres el dueño de la aplicación: ves todos los talleres y apruebas las cuentas.';
+        $('register-ok').classList.remove('hidden');
+      } else if (data.codigoTaller || data.codigo_taller) {
         const code = data.codigoTaller || data.codigo_taller;
         $('register-ok').textContent = '¡Taller creado! Tu código de taller es ' + code + '. Compártelo por WhatsApp para que tu patrón se una.';
         $('register-ok').classList.remove('hidden');
       }
       await loadSession();
-      switchTab('carros');
+      if (!(state.isAppOwner && !state.viewTallerId)) switchTab('carros');
       if (data.codigoTaller || data.codigo_taller) toast('Código de taller: ' + (data.codigoTaller || data.codigo_taller));
       return;
     }
     // Sin token: probablemente quedó pendiente de aprobación.
-    $('register-ok').textContent = 'Cuenta creada. Si te uniste con código, espera a que el dueño te apruebe.';
+    $('register-ok').textContent = 'Cuenta creada. Quedó pendiente de aprobación.';
     $('register-ok').classList.remove('hidden');
   } catch (err) { $('register-error').textContent = err.message; }
 }
 async function loadSession() {
   try {
-    const data = await api('auth-status', {});
+    // El dueño de la aplicación pasa el taller que está viendo.
+    const body = (state.isAppOwner && state.viewTallerId) ? { tallerId: state.viewTallerId } : {};
+    const data = await api('auth-status', body);
     state.user = data.user || data.usuario || state.user;
     state.taller = data.taller || state.taller;
-  } catch (e) { /* auth-status puede no existir; seguir con lo del login */ }
+    state.isAppOwner = !!data.isAppOwner || (state.user && state.user.role === 'app');
+  } catch (e) {
+    // La selección quedó inválida (taller borrado): volver al selector.
+    if (state.isAppOwner && state.viewTallerId) {
+      state.viewTallerId = null;
+      try {
+        const data = await api('auth-status', {});
+        state.user = data.user || data.usuario || state.user;
+        state.taller = null;
+        state.isAppOwner = !!data.isAppOwner || (state.user && state.user.role === 'app');
+      } catch (e2) { /* seguir con lo que haya */ }
+    }
+  }
   showApp();
 }
 async function refreshPendingBadge() {
@@ -205,6 +290,44 @@ async function refreshPendingBadge() {
   } catch (e) { /* solo el dueño llega aquí; si falla, no bloquear */ }
 }
 
+/* ---------------- Talleres (dueño de la aplicación) ---------------- */
+// El dueño de la aplicación no tiene taller propio: elige uno para
+// entrar a ayudar a administrarlo. Al entrar, el servidor filtra todo
+// por ese taller (ver api(): inyecta tallerId).
+function showTalleres() {
+  ['carros', 'trabajadores', 'prestamos', 'presupuestos'].forEach((t) => {
+    $('view-' + t).classList.add('hidden');
+  });
+  $('view-job').classList.add('hidden');
+  $('view-aprobaciones').classList.add('hidden');
+  $('view-talleres').classList.remove('hidden');
+  document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.remove('active'));
+  loadTalleres();
+}
+async function loadTalleres() {
+  try {
+    const data = await api('list-talleres', {});
+    state.talleres = data.talleres || data.items || [];
+    $('talleres-list').innerHTML = state.talleres.length ? state.talleres.map((t) => {
+      const id = t.id;
+      const nombre = t.nombre || t.name || 'Taller';
+      const dueno = t.duenoNombre || t.dueno_nombre || '';
+      const codigo = t.codigo || '';
+      return `<div class="card">
+        <h3 style="margin:0">${esc(nombre)}</h3>
+        <p class="line muted">Dueño: <b>${esc(dueno || '—')}</b> (dueño del taller)</p>
+        ${codigo ? `<p class="line small muted">Código: ${esc(codigo)}</p>` : ''}
+        <div class="actions"><button class="btn-green btn-small" type="button" onclick="enterTaller(${id})">Entrar a este taller</button></div>
+      </div>`;
+    }).join('') : '<p class="empty">Todavía no hay talleres. Cuando alguien cree un taller, lo apruebas en Aprobaciones y aparece aquí.</p>';
+  } catch (err) { showError(err.message); }
+}
+async function enterTaller(tallerId) {
+  state.viewTallerId = tallerId;
+  await loadSession();
+  if (state.viewTallerId) switchTab('carros');
+}
+
 /* ---------------- Pestañas ---------------- */
 function switchTab(tab) {
   ['carros', 'trabajadores', 'prestamos', 'presupuestos'].forEach((t) => {
@@ -212,8 +335,9 @@ function switchTab(tab) {
   });
   $('view-job').classList.add('hidden');
   $('view-aprobaciones').classList.add('hidden');
+  $('view-talleres').classList.add('hidden');
   document.querySelectorAll('nav.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  if (tab === 'carros') loadJobs();
+  if (tab === 'carros') { loadJobs(); renderArrivalsBanner(); }
   if (tab === 'trabajadores') loadWorkers();
   if (tab === 'prestamos') loadLoans();
   if (tab === 'presupuestos') loadQuotes();
@@ -221,6 +345,7 @@ function switchTab(tab) {
 function showApprovals() {
   ['carros', 'trabajadores', 'prestamos', 'presupuestos'].forEach((t) => $('view-' + t).classList.add('hidden'));
   $('view-job').classList.add('hidden');
+  $('view-talleres').classList.add('hidden');
   $('view-aprobaciones').classList.remove('hidden');
   loadPending();
 }
@@ -232,7 +357,11 @@ async function loadPending() {
     $('pending-badge').classList.toggle('hidden', state.pending.length === 0);
     $('pending-list').innerHTML = state.pending.length ? state.pending.map((u) => {
       const id = u.id; const name = u.name || u.nombre || u.email;
-      return `<div class="card"><h3>${esc(name)}</h3><p class="muted">${esc(u.email || '')}</p>
+      const tallerNombre = u.tallerNombre || u.taller_nombre || '';
+      // Dueño de taller nuevo (creó su taller, espera aprobación del
+      // dueño de la aplicación) o patrón (se unió con código).
+      const rolTxt = u.role === 'dueno' ? 'Dueño de taller nuevo' : (u.role === 'patron' ? 'Patrón (se unió con código)' : (u.role === 'app' ? 'Dueño de la aplicación' : ''));
+      return `<div class="card"><h3>${esc(name)}</h3><p class="muted">${esc(u.email || '')}${tallerNombre ? ' · ' + esc(tallerNombre) : ''}${rolTxt ? ' · ' + esc(rolTxt) : ''}</p>
         <div class="actions"><button class="btn-green btn-small" type="button" onclick="decideUser(${id}, true)">Aprobar</button>
         <button class="btn-danger btn-small" type="button" onclick="decideUser(${id}, false)">Rechazar</button></div></div>`;
     }).join('') : '<p class="empty">No hay cuentas pendientes.</p>';
@@ -870,12 +999,43 @@ async function deleteLoan(id) {
 }
 
 /* ---------------- PRESUPUESTOS ---------------- */
+/* Aviso de llegadas (banner en Carros y en Presupuestos): qué carros
+   agendados llegan hoy y cuáles mañana. Es solo un aviso en la app: el
+   aviso de la tarde anterior (~17:45) NO lo manda esta app, necesita su
+   propio mecanismo programado (ver la migración 2026-12-11). */
+function paintArrivalsBanner() {
+  const slots = [$('arrivals-carros'), $('arrivals-presupuestos')].filter(Boolean);
+  if (!slots.length) return;
+  const hoy = todayISO();
+  const manana = addDaysISO(hoy, 1);
+  const agendados = state.quotes.filter((x) => pick(x, 'estado', 'estado') === 'agendado');
+  const para = (f) => agendados.filter((x) => String(pick(x, 'fechaAgendada', 'fecha_agendada') || '').slice(0, 10) === f);
+  const hoyLlegan = para(hoy), mananaLlegan = para(manana);
+  if (!hoyLlegan.length && !mananaLlegan.length) {
+    slots.forEach((el) => { el.innerHTML = ''; });
+    return;
+  }
+  const item = (x) => `<div class="row-item"><span>${esc(pick(x, 'clienteNombre', 'cliente_nombre') || '')} — ${esc(pick(x, 'marcaModelo', 'marca_modelo') || '')}<br><span class="muted small">${esc(carIdLabel(x))}</span></span><b>${fmtMoney(pick(x, 'precio', 'precio'))}</b></div>`;
+  const html = `<div class="arrivals"><h3>🔔 Aviso de llegadas</h3>
+    ${hoyLlegan.length ? `<p class="small"><b>Hoy llega:</b></p>${hoyLlegan.map(item).join('')}` : ''}
+    ${mananaLlegan.length ? `<p class="small"><b>Mañana llega:</b></p>${mananaLlegan.map(item).join('')}` : ''}
+  </div>`;
+  slots.forEach((el) => { el.innerHTML = html; });
+}
+async function renderArrivalsBanner() {
+  try {
+    const data = await api('list-quotes', {});
+    state.quotes = data.quotes || data.items || [];
+  } catch (e) { /* sin presupuestos no hay aviso */ }
+  paintArrivalsBanner();
+}
 async function loadQuotes() {
   try {
     const q = ($('search-presupuestos').value || '').trim();
     const data = await api('list-quotes', q ? { q } : {});
     state.quotes = data.quotes || data.items || [];
     renderQuotes();
+    paintArrivalsBanner();
   } catch (err) { showError(err.message); }
 }
 function quoteMatches(qq, q) {
@@ -889,17 +1049,25 @@ function renderQuotes() {
   $('quotes-list').innerHTML = list.length ? list.map((x) => {
     const id = x.id;
     const estado = pick(x, 'estado', 'estado') || 'pendiente';
+    const fechaAg = pick(x, 'fechaAgendada', 'fecha_agendada');
+    const puedeEntrar = quoteCheckInActive(x);
     return `<div class="card">
       <div style="display:flex; justify-content:space-between; gap:8px;">
         <h3 style="margin:0">${esc(pick(x, 'clienteNombre', 'cliente_nombre') || 'Sin cliente')}</h3>
-        <span class="chip ${esc(estado)}">${esc(estado === 'pendiente' ? 'Pendiente' : estado === 'convertido' ? 'Convertido' : estado === 'descartado' ? 'Descartado' : estado)}</span>
+        <span class="chip ${esc(estado)}">${esc(QUOTE_ESTADOS[estado] || estado)}</span>
       </div>
       <p class="line">${esc(pick(x, 'marcaModelo', 'marca_modelo') || '')}${pick(x, 'anio', 'anio') ? ' ' + esc(pick(x, 'anio', 'anio')) : ''} ${pick(x, 'color', 'color') ? '· ' + esc(pick(x, 'color', 'color')) : ''}</p>
       <p class="line muted">${esc(carIdLabel(x))}</p>
       <p class="line small">${esc(pick(x, 'trabajo', 'trabajo') || '')}</p>
       <p class="line">Precio: <b>${fmtMoney(pick(x, 'precio', 'precio'))}</b> · Fecha: ${esc(fmtDate(pick(x, 'fecha', 'fecha')))}</p>
+      ${estado === 'agendado' ? `<p class="line small">Agendado para: <b>${esc(fmtDate(fechaAg))}</b></p>` : ''}
+      ${estado === 'agendado' && !puedeEntrar ? `<p class="muted small">La opción de ingresarlo al taller se activa el día de la cita. Si el cliente no llega o reagenda, no se activa — muévele la fecha con «Reagendar».</p>` : ''}
       <div class="actions">
-        ${estado === 'pendiente' ? `<button class="btn-green btn-small" type="button" onclick="openConvertForm(${id})">Pasar al taller</button>` : ''}
+        ${(estado === 'pendiente' || estado === 'agendado') ? `<button class="btn-green btn-small" type="button" ${puedeEntrar ? '' : 'disabled'} onclick="openConvertForm(${id})">Ya llegó: ingresarlo al taller</button>` : ''}
+        ${estado === 'agendado' ? `<button class="btn-secondary btn-small" type="button" onclick="openRescheduleForm(${id})">Reagendar</button>
+        <button class="btn-secondary btn-small" type="button" onclick="unscheduleQuote(${id})">Quitar la fecha</button>
+        <button class="btn-secondary btn-small" type="button" onclick="discardQuote(${id})">Ya no vino</button>` : ''}
+        ${estado === 'pendiente' ? `<button class="btn-secondary btn-small" type="button" onclick="openScheduleForm(${id})">Agendar su llegada</button>` : ''}
         <button class="btn-secondary btn-small" type="button" onclick="openQuoteForm(${id})">Editar</button>
         <button class="btn-danger btn-small" type="button" onclick="deleteQuote(${id})">Borrar</button>
       </div>
@@ -909,6 +1077,8 @@ function renderQuotes() {
 function openQuoteForm(editId) {
   const x = editId ? state.quotes.find((q) => q.id === editId) : null;
   const v = (camel, snake) => x ? esc(pick(x, camel, snake) || '') : '';
+  const fechaAg = x ? String(pick(x, 'fechaAgendada', 'fecha_agendada') || '').slice(0, 10) : '';
+  const isAgendado = x && pick(x, 'estado', 'estado') === 'agendado';
   openModal(`<h2>${x ? 'Editar presupuesto' : 'Nuevo presupuesto'}</h2>
   <form onsubmit="saveQuote(event, ${x ? x.id : 'null'})">
     <label>Nombre del cliente *</label>
@@ -932,14 +1102,48 @@ function openQuoteForm(editId) {
     <input id="qf-precio" type="number" min="0" step="0.01" inputmode="decimal" required value="${x ? num(pick(x, 'precio', 'precio')) : ''}" placeholder="0">
     <label>Fecha del presupuesto</label>
     <input id="qf-fecha" type="date" value="${x ? esc(String(pick(x, 'fecha', 'fecha') || '').slice(0, 10)) : todayISO()}">
+    ${x ? (isAgendado ? `<label>Fecha agendada *</label><input id="qf-fecha-agendada" type="date" required value="${esc(fechaAg)}">` : '') : `
+    <fieldset style="border:1px solid var(--line); border-radius:12px; padding:12px; margin-top:14px;">
+      <legend style="font-weight:700; padding:0 6px;">¿Qué sigue con este carro?</legend>
+      <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:8px 0;">
+        <input type="radio" name="qf-outcome" value="se_queda" style="width:auto; min-height:0; margin-top:5px;" onchange="toggleQuoteOutcome()"> <span><b>Se queda al trabajo</b><br><span class="muted small">Al guardar, el carro pasa directo a Carros en el taller.</span></span></label>
+      <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:8px 0;">
+        <input type="radio" name="qf-outcome" value="agendado" style="width:auto; min-height:0; margin-top:5px;" onchange="toggleQuoteOutcome()"> <span><b>Agendado</b><br><span class="muted small">Se le pone fecha; el día de la cita se activa ingresarlo al taller.</span></span></label>
+      <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:8px 0;">
+        <input type="radio" name="qf-outcome" value="en_espera" checked style="width:auto; min-height:0; margin-top:5px;" onchange="toggleQuoteOutcome()"> <span><b>En espera</b><br><span class="muted small">Queda guardado en Presupuestos; si llega, se ingresa desde su presupuesto.</span></span></label>
+    </fieldset>
+    <div id="qf-sequeda" class="hidden">
+      <label>Fecha de ingreso</label>
+      <input id="qf-ingreso" type="date" value="${todayISO()}">
+      <label>Fecha de salida estimada</label>
+      <input id="qf-salida" type="date" value="${addDaysISO(todayISO(), 7)}">
+      <label>Anticipo (MXN) <span class="opt">(opcional)</span></label>
+      <input id="qf-anticipo" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+    </div>
+    <div id="qf-agendado" class="hidden">
+      <label>Fecha en que traerán el carro *</label>
+      <input id="qf-fecha-agendada" type="date">
+    </div>`}
     <label>Notas</label>
     <textarea id="qf-notas">${v('notas', 'notas')}</textarea>
-    <button class="btn-block" type="submit">Guardar presupuesto</button>
+    <button class="btn-block" type="submit" id="qf-submit">Guardar presupuesto</button>
     <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
   </form>`);
 }
+function toggleQuoteOutcome() {
+  const sel = document.querySelector('input[name="qf-outcome"]:checked');
+  const o = sel ? sel.value : 'en_espera';
+  $('qf-sequeda').classList.toggle('hidden', o !== 'se_queda');
+  $('qf-agendado').classList.toggle('hidden', o !== 'agendado');
+  const fechaAg = $('qf-fecha-agendada');
+  if (fechaAg) fechaAg.required = (o === 'agendado');
+  const btn = $('qf-submit');
+  if (btn) btn.textContent = o === 'se_queda' ? 'Guardar e ingresar el carro al taller' : 'Guardar presupuesto';
+}
 async function saveQuote(e, id) {
   e.preventDefault();
+  const outcomeEl = document.querySelector('input[name="qf-outcome"]:checked');
+  const outcome = outcomeEl ? outcomeEl.value : null;
   const payload = {
     cliente_nombre: $('qf-cliente').value.trim(), clienteNombre: $('qf-cliente').value.trim(),
     cliente_telefono: $('qf-tel').value.trim(), clienteTelefono: $('qf-tel').value.trim(),
@@ -953,10 +1157,33 @@ async function saveQuote(e, id) {
     fecha: $('qf-fecha').value || todayISO(),
     notas: $('qf-notas').value.trim(),
   };
+  if (outcome) {
+    payload.outcome = outcome;
+    if (outcome === 'agendado') payload.fechaAgendada = $('qf-fecha-agendada').value || null;
+    if (outcome === 'se_queda') {
+      payload.fechaIngreso = $('qf-ingreso').value || todayISO();
+      payload.fechaSalidaEstimada = $('qf-salida').value || addDaysISO(todayISO(), 7);
+      payload.anticipo = num($('qf-anticipo').value);
+    }
+  } else if (id) {
+    // Edición: solo se puede mover la fecha de un presupuesto agendado.
+    const fa = $('qf-fecha-agendada');
+    if (fa) payload.fechaAgendada = fa.value || null;
+  }
   try {
-    if (id) await api('update-quote', Object.assign({ id }, payload));
-    else await api('create-quote', payload);
-    closeModal(); toast('Presupuesto guardado.'); loadQuotes();
+    let data;
+    if (id) data = await api('update-quote', Object.assign({ id }, payload));
+    else data = await api('create-quote', payload);
+    closeModal();
+    if (data && data.job && data.job.id) {
+      toast('Carro creado en el taller.');
+      await loadJobs();
+      switchTab('carros');
+      openJob(data.job.id);
+    } else {
+      toast('Presupuesto guardado.');
+    }
+    loadQuotes();
   } catch (err) { showError(err.message); }
 }
 async function deleteQuote(id) {
@@ -966,14 +1193,16 @@ async function deleteQuote(id) {
   });
 }
 function openConvertForm(quoteId) {
-  openModal(`<h2>Pasar al taller</h2>
+  openModal(`<h2>Ingresar el carro al taller</h2>
   <p class="muted">Se crea el carro con todos los datos del presupuesto.</p>
   <form onsubmit="convertQuote(event, ${quoteId})">
     <label>Fecha de ingreso</label>
     <input id="cv-ingreso" type="date" value="${todayISO()}">
     <label>Fecha de salida estimada</label>
     <input id="cv-salida" type="date" value="${addDaysISO(todayISO(), 7)}">
-    <button class="btn-block" type="submit">Crear carro en el taller</button>
+    <label>Anticipo (MXN) <span class="opt">(opcional)</span></label>
+    <input id="cv-anticipo" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+    <button class="btn-block" type="submit">Ingresar el carro al taller</button>
     <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
   </form>`);
 }
@@ -985,6 +1214,7 @@ async function convertQuote(e, quoteId) {
       id: quoteId,
       fechaIngreso: $('cv-ingreso').value || todayISO(),
       fechaSalidaEstimada: $('cv-salida').value || addDaysISO(todayISO(), 7),
+      anticipo: num($('cv-anticipo').value),
     };
     // El número de serie (y placas) viaja al trabajo creado, por si el
     // backend lo toma del presupuesto o del payload directo.
@@ -1003,6 +1233,54 @@ async function convertQuote(e, quoteId) {
     loadQuotes();
   } catch (err) { showError(err.message); }
 }
+function openRescheduleForm(quoteId) {
+  const q = state.quotes.find((x) => x.id === quoteId);
+  const cur = q ? String(pick(q, 'fechaAgendada', 'fecha_agendada') || '').slice(0, 10) : '';
+  openModal(`<h2>Reagendar</h2>
+  <p class="muted">Mueve la fecha en que traerán el carro. La opción de ingresarlo al taller se activa ese día.</p>
+  <form onsubmit="rescheduleQuote(event, ${quoteId})">
+    <label>Nueva fecha *</label>
+    <input id="rs-fecha" type="date" required value="${esc(cur)}">
+    <button class="btn-block" type="submit">Guardar nueva fecha</button>
+    <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
+  </form>`);
+}
+async function rescheduleQuote(e, quoteId) {
+  e.preventDefault();
+  try {
+    await api('update-quote', { id: quoteId, estado: 'agendado', fechaAgendada: $('rs-fecha').value });
+    closeModal(); toast('Fecha reagendada.'); loadQuotes();
+  } catch (err) { showError(err.message); }
+}
+function openScheduleForm(quoteId) {
+  openModal(`<h2>Agendar su llegada</h2>
+  <p class="muted">Ponle fecha a este presupuesto. Ese día se activa ingresarlo al taller.</p>
+  <form onsubmit="scheduleQuote(event, ${quoteId})">
+    <label>Fecha en que traerán el carro *</label>
+    <input id="sc-fecha" type="date" required value="${addDaysISO(todayISO(), 1)}">
+    <button class="btn-block" type="submit">Agendar</button>
+    <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
+  </form>`);
+}
+async function scheduleQuote(e, quoteId) {
+  e.preventDefault();
+  try {
+    await api('update-quote', { id: quoteId, estado: 'agendado', fechaAgendada: $('sc-fecha').value });
+    closeModal(); toast('Llegada agendada.'); loadQuotes();
+  } catch (err) { showError(err.message); }
+}
+async function unscheduleQuote(quoteId) {
+  confirmModal('Quitar la fecha agendada', 'El presupuesto vuelve a "En espera" y se puede ingresar en cualquier momento. ¿Seguro?', 'Sí, quitar fecha', async () => {
+    try { await api('update-quote', { id: quoteId, estado: 'pendiente', fechaAgendada: null }); toast('Fecha quitada.'); loadQuotes(); }
+    catch (err) { showError(err.message); }
+  });
+}
+async function discardQuote(quoteId) {
+  confirmModal('Ya no vino', 'El presupuesto se marca como descartado. ¿Seguro?', 'Sí, descartar', async () => {
+    try { await api('update-quote', { id: quoteId, estado: 'descartado' }); toast('Presupuesto descartado.'); loadQuotes(); }
+    catch (err) { showError(err.message); }
+  });
+}
 
 /* ---------------- Inicio ---------------- */
 if ('serviceWorker' in navigator) {
@@ -1011,9 +1289,10 @@ if ('serviceWorker' in navigator) {
   });
 }
 (async function init() {
+  checkAppOwner();
   toggleTallerName();
   if (state.token) {
-    try { await loadSession(); switchTab('carros'); }
+    try { await loadSession(); if (!(state.isAppOwner && !state.viewTallerId)) switchTab('carros'); }
     catch (e) { showLogin(); }
   } else {
     showLogin();

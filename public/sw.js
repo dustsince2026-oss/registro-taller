@@ -1,6 +1,6 @@
 /* Registro del Taller — Service Worker
    Caché de archivos estáticos; la API siempre va por red. */
-const CACHE = 'registro-taller-v1';
+const CACHE = 'registro-taller-v3';
 const STATIC_FILES = [
   './',
   './index.html',
@@ -8,6 +8,9 @@ const STATIC_FILES = [
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
+  './icon.webp',
+  './logo-taller.png',
+  './taller-fondo.webp',
 ];
 
 self.addEventListener('install', (event) => {
