@@ -4,8 +4,8 @@
 // Abre http://localhost:3000
 // En local usa data/db.json + data/uploads/ (no compartido, solo pruebas).
 // ESTE es el entrypoint en vivo en Vercel (preset Node): atiende TODAS
-// las rutas /api/* con dispatch() de api/_lib/handlers.js. NUNCA se ponen
-// rutas en api/*.js: esos archivos no se ejecutan en producción.
+// las rutas /api/* con dispatch() de api/_lib/handlers.js. En Vercel la
+// función serverless api/index.js reutiliza el manejador de este archivo.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -86,7 +86,7 @@ function parseMultipart(req, contentType) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`);
     const query = Object.fromEntries(url.searchParams.entries());
@@ -105,8 +105,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(result.file.bytes);
     }
 
-    if (url.pathname.startsWith('/api/')) {
-      const name = url.pathname.slice(5).replace(/\/$/, '');
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      const name = url.pathname.slice(5).replace(/\/$/, '').replace(/\//g, '-');
       const contentType = String(req.headers['content-type'] || '');
       let body = {};
       let file = null;
@@ -126,14 +126,14 @@ const server = http.createServer(async (req, res) => {
 
     // Archivos estáticos (el frontend vive en public/).
     let file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    file = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[/\\])+/, ''));
+    file = path.join(PUBLIC, path.normalize(file).replace(/^(\.\.[\/\\])+/, ''));
     if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       if (url.pathname === '/') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Registro del Taller</title></head><body><h1>Registro del Taller</h1><p>Backend activo. El frontend aún no está publicado en public/.</p></body></html>');
       }
       file = path.join(PUBLIC, 'index.html');
-      if (!fs.existsSync(file)) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'No encontrado.' })); }
+      if (!fs.existsSync(file)) { res.writeHead(404, {'Content-Type': 'application/json'}); return res.end(JSON.stringify({ok:false, error:'Archivo no encontrado.'})); }
     }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
@@ -141,6 +141,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(e.status || 500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: false, error: e.message || 'Error del servidor.' }));
   }
-});
+}
 
-server.listen(PORT, () => console.log(`Registro del Taller local en http://localhost:${PORT}`));
+const server = http.createServer(handleRequest);
+if (require.main === module) {
+  server.listen(PORT, () => console.log(`Registro del Taller local en http://localhost:${PORT}`));
+}
+module.exports = handleRequest;
