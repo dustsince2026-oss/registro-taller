@@ -28,9 +28,22 @@
   .bg-velo { position: fixed; inset: 0; z-index: 0; background: var(--bg); opacity: .9; pointer-events: none; }
   #screen-auth, #screen-app { position: relative; z-index: 1; }
 
-  /* ---------- Logo ---------- */
-  .app-logo { text-align: center; padding-top: 22px; }
-  .app-logo img { width: 96px; height: 96px; border-radius: 24px; box-shadow: 0 4px 14px rgba(0,0,0,.5); border: 1px solid var(--line); }
+  /* ---------- Header ---------- */
+  header.app-header { position: sticky; top: 0; z-index: 20; background: #1a1a1a; border-bottom: 2px solid var(--accent); padding: 12px 14px; }
+  header.app-header .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  header.app-header .title { font-size: 20px; font-weight: 800; }
+  header.app-header .title span { color: var(--accent); }
+  /* Botones del encabezado en DOS filas: arriba [Talleres] [Aprobaciones]
+     lado a lado, abajo [Salir] a lo ancho. Así caben a 360px sin cortar
+     nada ni mover la pantalla para los lados. Cuando un botón está oculto
+     (p. ej. "Talleres" para el dueño del taller), el otro ocupa su fila. */
+  .header-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .header-actions-row { display: flex; gap: 8px; }
+  .header-actions-row > * { flex: 1; min-width: 0; }
+  /* Botones del encabezado un poco más compactos para que "Aprobaciones"
+     (con su contador) quepa en su mitad a 360px de ancho. */
+  .header-actions .icon-btn { padding: 8px 10px; font-size: 14px; }
+  .header-actions .header-logout { width: 100%; }
   h1 { font-size: 22px; }
   h2 { font-size: 19px; margin: 14px 0 8px; }
   h3 { font-size: 17px; margin: 12px 0 6px; }
@@ -197,17 +210,18 @@
         <div class="title">🔧 Registro <span>del Taller</span></div>
         <div class="muted small" id="header-user"></div>
       </div>
-      <div style="display:flex; gap:8px; align-items:center;">
+    </div>
+    <div class="header-actions">
+      <div class="header-actions-row">
         <button id="btn-talleres" class="btn-secondary icon-btn hidden" type="button" onclick="showTalleres()">Talleres</button>
         <button id="btn-approvals" class="btn-secondary icon-btn hidden" type="button" onclick="showApprovals()">Aprobaciones <span id="pending-badge" class="badge hidden">0</span></button>
-        <button class="btn-secondary icon-btn" type="button" onclick="doLogout()">Salir</button>
       </div>
+      <button class="btn-secondary icon-btn header-logout" type="button" onclick="doLogout()">Salir</button>
     </div>
   </header>
 
   <!-- CARROS -->
   <div id="view-carros" class="view">
-    <div class="app-logo"><img src="logo-taller.png" alt="Logo del taller: una pistola de pintar rociando un carro azul"></div>
     <p id="taller-code-line" class="muted small" style="text-align:center; margin-bottom:10px;"></p>
     <div id="arrivals-carros"></div>
     <div class="summary-chips" id="summary-chips"></div>
@@ -234,7 +248,6 @@
 
   <!-- TRABAJADORES -->
   <div id="view-trabajadores" class="view hidden">
-    <div class="app-logo"><img src="logo-taller.png" alt="Logo del taller: una pistola de pintar rociando un carro azul"></div>
     <div class="btn-row">
       <button type="button" onclick="openWorkerForm()">+ Agregar trabajador</button>
       <button class="btn-secondary" type="button" onclick="seedWorkers(true)">Sembrar 5 trabajadores</button>
@@ -245,14 +258,12 @@
 
   <!-- PRÉSTAMOS -->
   <div id="view-prestamos" class="view hidden">
-    <div class="app-logo"><img src="logo-taller.png" alt="Logo del taller: una pistola de pintar rociando un carro azul"></div>
     <button class="btn-block" type="button" onclick="openLoanForm()">+ Agregar préstamo</button>
     <div id="loans-list" style="margin-top:12px"></div>
   </div>
 
   <!-- PRESUPUESTOS -->
   <div id="view-presupuestos" class="view hidden">
-    <div class="app-logo"><img src="logo-taller.png" alt="Logo del taller: una pistola de pintar rociando un carro azul"></div>
     <div id="arrivals-presupuestos"></div>
     <div class="toolbar">
       <input id="search-presupuestos" type="search" placeholder="Buscar cliente, placas o nº de serie…" oninput="renderQuotes()">
