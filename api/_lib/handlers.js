@@ -14,6 +14,11 @@
 // - El carro se identifica por placas O por numero_serie O por ninguno:
 //   las placas NUNCA son obligatorias (carros recién importados sin
 //   placas). En ningún endpoint se valida placas como requerido.
+// - Presupuesto primero (2026-12-10): el presupuesto es la única fuente
+//   de datos del carro. Todo carro en el taller tiene su presupuesto
+//   detrás: el que entra por presupuesto lo trae ligado, y el que se
+//   registra directo (llegó sin presupuesto) guarda sus datos como
+//   presupuesto ya convertido (autoQuoteForJob en create-job).
 const crypto = require('crypto');
 const { getStore } = require('./store');
 const { hashPassword, verifyPassword, signToken, verifyToken, publicUser } = require('./auth');
@@ -379,7 +384,36 @@ async function createJob(store, user, b) {
     fechaAsignacion: validDate(b.fechaAsignacion),
     notas: cleanStr(b.notas),
   });
-  return ok({ job: await jobChildren(store, job, null, user) }, 201);
+  // Presupuesto primero (decisión 2026-12-10): el presupuesto es la
+  // única fuente de datos del carro. Un carro registrado directo (el
+  // que llega sin presupuesto) también guarda sus datos como
+  // presupuesto, ya convertido, ligado a este carro. Así TODO carro
+  // en el taller tiene su presupuesto detrás, sin importar por qué
+  // camino entró.
+  const quote = await autoQuoteForJob(store, job);
+  return ok({ job: await jobChildren(store, job, null, user), quote }, 201);
+}
+// Crea el presupuesto de un carro que ya existe (registro directo sin
+// presupuesto previo): estado 'convertido', ligado por jobId, con los
+// datos comerciales del carro (cliente, carro, trabajo, precio).
+async function autoQuoteForJob(store, job) {
+  return store.createQuote({
+    tallerId: job.tallerId,
+    clienteNombre: job.clienteNombre,
+    clienteTelefono: job.clienteTelefono,
+    marcaModelo: job.marcaModelo,
+    anio: '',
+    placas: job.placas,
+    numeroSerie: job.numeroSerie,
+    color: job.color,
+    trabajo: job.trabajo,
+    precio: Number(job.presupuesto || 0),
+    fecha: validDate(job.fechaIngreso) || todayStr(),
+    estado: 'convertido',
+    fechaAgendada: null,
+    jobId: job.id,
+    notas: job.notas || '',
+  });
 }
 
 function jobPatchFromBody(b) {
@@ -779,6 +813,7 @@ async function createQuote(store, user, b) {
       fechaIngreso: validDate(b.fechaIngreso) || hoy,
       fechaSalidaEstimada: validDate(b.fechaSalidaEstimada) || addDaysStr(hoy, 7),
       anticipo: num(b.anticipo, 0),
+      danosPrevios: cleanStr(b.danosPrevios),
     });
     await store.updateQuote(quote.id, { estado: 'convertido', jobId: job.id });
     return ok({ quote: await store.getQuote(quote.id), job: await jobChildren(store, job, null, user) }, 201);
@@ -852,7 +887,7 @@ async function createJobFromQuote(store, quote, opts) {
     marcaModelo: quote.marcaModelo,
     color: quote.color,
     trabajo: quote.trabajo,
-    danosPrevios: '',
+    danosPrevios: cleanStr(opts.danosPrevios) || '',
     fechaIngreso,
     fechaSalidaEstimada,
     estado: 'en_taller',
@@ -878,6 +913,7 @@ async function convertQuote(store, user, b, token) {
     fechaIngreso: b.fechaIngreso,
     fechaSalidaEstimada: b.fechaSalidaEstimada,
     anticipo: b.anticipo,
+    danosPrevios: cleanStr(b.danosPrevios),
   });
   await store.updateQuote(quote.id, { estado: 'convertido', jobId: job.id });
   return ok({ job: await jobChildren(store, job, token, user) });
