@@ -520,6 +520,15 @@ function renderJobDetail(j) {
   const pagoTrabajador = pick(j, 'pagoTrabajador', 'pago_trabajador');
   const tel = (pick(j, 'clienteTelefono', 'cliente_telefono') || '').toString().replace(/\D/g, '');
   $('job-detail').innerHTML = `
+  ${photos.length === 0 ? `<div class="section-box" style="border:2px solid var(--accent);">
+    <h3 style="margin-top:0">📷 Fotos de entrada</h3>
+    <p class="small">Tómale fotos al carro de <b>cómo llegó</b>, antes de empezar el trabajo. Quedan guardadas en este carro.</p>
+    <label for="photo-file-entry">Tomar foto con la cámara</label>
+    <input id="photo-file-entry" type="file" accept="image/*" capture="camera">
+    <label for="photo-note-entry">Nota de la foto <span class="opt">(opcional)</span></label>
+    <input id="photo-note-entry" type="text" placeholder="Ej. Golpe en la defensa">
+    <button class="btn-block" type="button" onclick="uploadEntryPhoto(${id})">Subir foto de entrada</button>
+  </div>` : ''}
   <div class="section-box">
     <div style="display:flex; justify-content:space-between; gap:8px;">
       <h2 style="margin:0">${esc(pick(j, 'clienteNombre', 'cliente_nombre') || 'Sin cliente')}</h2>
@@ -632,17 +641,23 @@ async function endWait(id) {
   try { await api('end-wait', { id }); toast('Espera terminada.'); reloadJob(id); loadJobs(); }
   catch (err) { showError(err.message); }
 }
-async function uploadPhoto(jobId) {
-  const input = $('photo-file');
+async function uploadPhoto(jobId, fileId, noteId) {
+  const input = $(fileId || 'photo-file');
+  const noteEl = $(noteId || 'photo-note');
   if (!input.files || !input.files[0]) { toast('Primero toma o elige una foto.'); return; }
   const file = input.files[0];
   if (file.size > 8 * 1024 * 1024) { toast('La foto pesa más de 8 MB.'); return; }
   try {
-    await apiPhoto(jobId, file, $('photo-note').value.trim());
+    await apiPhoto(jobId, file, noteEl ? noteEl.value.trim() : '');
     toast('Foto subida.');
-    input.value = ''; $('photo-note').value = '';
+    input.value = ''; if (noteEl) noteEl.value = '';
     reloadJob(jobId);
   } catch (err) { showError(err.message); }
+}
+/* Foto de entrada: la del banner que aparece arriba del detalle cuando
+   el carro aún no tiene fotos (al entrar al taller). */
+async function uploadEntryPhoto(jobId) {
+  await uploadPhoto(jobId, 'photo-file-entry', 'photo-note-entry');
 }
 async function deletePhoto(photoId, jobId) {
   try { await api('delete-photo', { photoId }); toast('Foto borrada.'); reloadJob(jobId); }
@@ -1074,12 +1089,19 @@ function renderQuotes() {
     </div>`;
   }).join('') : '<p class="empty">No hay presupuestos. Crea el primero con el botón de arriba.</p>';
 }
-function openQuoteForm(editId) {
+/* Presupuesto primero (decisión 2026-12-10): el presupuesto es el
+   primer paso y la única captura de datos del carro. El botón
+   "+ Registrar carro" es solo para el que llega sin presupuesto: abre
+   este mismo formulario en modo walkIn (opción "Se queda" fija, sin
+   elegir), así sus datos también se guardan como presupuesto. */
+function openWalkInForm() { openQuoteForm(null, { walkIn: true }); }
+function openQuoteForm(editId, opts) {
   const x = editId ? state.quotes.find((q) => q.id === editId) : null;
+  const walkIn = !x && opts && opts.walkIn;
   const v = (camel, snake) => x ? esc(pick(x, camel, snake) || '') : '';
   const fechaAg = x ? String(pick(x, 'fechaAgendada', 'fecha_agendada') || '').slice(0, 10) : '';
   const isAgendado = x && pick(x, 'estado', 'estado') === 'agendado';
-  openModal(`<h2>${x ? 'Editar presupuesto' : 'Nuevo presupuesto'}</h2>
+  openModal(`<h2>${x ? 'Editar presupuesto' : walkIn ? 'Registrar carro — llegó sin presupuesto' : 'Nuevo presupuesto'}</h2>
   <form onsubmit="saveQuote(event, ${x ? x.id : 'null'})">
     <label>Nombre del cliente *</label>
     <input id="qf-cliente" required value="${v('clienteNombre', 'cliente_nombre')}">
@@ -1103,6 +1125,8 @@ function openQuoteForm(editId) {
     <label>Fecha del presupuesto</label>
     <input id="qf-fecha" type="date" value="${x ? esc(String(pick(x, 'fecha', 'fecha') || '').slice(0, 10)) : todayISO()}">
     ${x ? (isAgendado ? `<label>Fecha agendada *</label><input id="qf-fecha-agendada" type="date" required value="${esc(fechaAg)}">` : '') : `
+    ${walkIn ? `<input type="radio" name="qf-outcome" value="se_queda" checked style="display:none">
+    <p class="hint">El carro llegó sin presupuesto: sus datos se guardan como presupuesto y el carro entra al taller de una vez.</p>` : `
     <fieldset style="border:1px solid var(--line); border-radius:12px; padding:12px; margin-top:14px;">
       <legend style="font-weight:700; padding:0 6px;">¿Qué sigue con este carro?</legend>
       <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:8px 0;">
@@ -1111,14 +1135,16 @@ function openQuoteForm(editId) {
         <input type="radio" name="qf-outcome" value="agendado" style="width:auto; min-height:0; margin-top:5px;" onchange="toggleQuoteOutcome()"> <span><b>Agendado</b><br><span class="muted small">Se le pone fecha; el día de la cita se activa ingresarlo al taller.</span></span></label>
       <label style="display:flex; gap:8px; align-items:flex-start; font-weight:400; margin:8px 0;">
         <input type="radio" name="qf-outcome" value="en_espera" checked style="width:auto; min-height:0; margin-top:5px;" onchange="toggleQuoteOutcome()"> <span><b>En espera</b><br><span class="muted small">Queda guardado en Presupuestos; si llega, se ingresa desde su presupuesto.</span></span></label>
-    </fieldset>
-    <div id="qf-sequeda" class="hidden">
+    </fieldset>`}
+    <div id="qf-sequeda" class="${walkIn ? '' : 'hidden'}">
       <label>Fecha de ingreso</label>
       <input id="qf-ingreso" type="date" value="${todayISO()}">
       <label>Fecha de salida estimada</label>
       <input id="qf-salida" type="date" value="${addDaysISO(todayISO(), 7)}">
       <label>Anticipo (MXN) <span class="opt">(opcional)</span></label>
       <input id="qf-anticipo" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+      <label>Daños previos <span class="opt">(opcional — se ven en el carro)</span></label>
+      <textarea id="qf-danos" placeholder="Ej. Rayón en la puerta derecha"></textarea>
     </div>
     <div id="qf-agendado" class="hidden">
       <label>Fecha en que traerán el carro *</label>
@@ -1126,7 +1152,7 @@ function openQuoteForm(editId) {
     </div>`}
     <label>Notas</label>
     <textarea id="qf-notas">${v('notas', 'notas')}</textarea>
-    <button class="btn-block" type="submit" id="qf-submit">Guardar presupuesto</button>
+    <button class="btn-block" type="submit" id="qf-submit">${walkIn ? 'Guardar e ingresar el carro al taller' : 'Guardar presupuesto'}</button>
     <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
   </form>`);
 }
@@ -1164,6 +1190,8 @@ async function saveQuote(e, id) {
       payload.fechaIngreso = $('qf-ingreso').value || todayISO();
       payload.fechaSalidaEstimada = $('qf-salida').value || addDaysISO(todayISO(), 7);
       payload.anticipo = num($('qf-anticipo').value);
+      const danosEl = $('qf-danos');
+      if (danosEl) { payload.danosPrevios = danosEl.value.trim(); payload.danos_previos = danosEl.value.trim(); }
     }
   } else if (id) {
     // Edición: solo se puede mover la fecha de un presupuesto agendado.
@@ -1176,7 +1204,7 @@ async function saveQuote(e, id) {
     else data = await api('create-quote', payload);
     closeModal();
     if (data && data.job && data.job.id) {
-      toast('Carro creado en el taller.');
+      toast('Carro en el taller. Tómale las fotos de cómo llegó.');
       await loadJobs();
       switchTab('carros');
       openJob(data.job.id);
@@ -1194,7 +1222,7 @@ async function deleteQuote(id) {
 }
 function openConvertForm(quoteId) {
   openModal(`<h2>Ingresar el carro al taller</h2>
-  <p class="muted">Se crea el carro con todos los datos del presupuesto.</p>
+  <p class="muted">Se crea el carro con todos los datos del presupuesto. No se vuelve a llenar nada.</p>
   <form onsubmit="convertQuote(event, ${quoteId})">
     <label>Fecha de ingreso</label>
     <input id="cv-ingreso" type="date" value="${todayISO()}">
@@ -1202,6 +1230,8 @@ function openConvertForm(quoteId) {
     <input id="cv-salida" type="date" value="${addDaysISO(todayISO(), 7)}">
     <label>Anticipo (MXN) <span class="opt">(opcional)</span></label>
     <input id="cv-anticipo" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+    <label>Daños previos <span class="opt">(opcional — se ven en el carro)</span></label>
+    <textarea id="cv-danos" placeholder="Ej. Rayón en la puerta derecha"></textarea>
     <button class="btn-block" type="submit">Ingresar el carro al taller</button>
     <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
   </form>`);
@@ -1215,6 +1245,7 @@ async function convertQuote(e, quoteId) {
       fechaIngreso: $('cv-ingreso').value || todayISO(),
       fechaSalidaEstimada: $('cv-salida').value || addDaysISO(todayISO(), 7),
       anticipo: num($('cv-anticipo').value),
+      danosPrevios: $('cv-danos').value.trim(), danos_previos: $('cv-danos').value.trim(),
     };
     // El número de serie (y placas) viaja al trabajo creado, por si el
     // backend lo toma del presupuesto o del payload directo.
@@ -1225,7 +1256,7 @@ async function convertQuote(e, quoteId) {
     }
     const data = await api('convert-quote', payload);
     closeModal();
-    toast('Carro creado en el taller.');
+    toast('Carro en el taller. Tómale las fotos de cómo llegó.');
     const job = data.job || null;
     await loadJobs();
     if (job && job.id) { switchTab('carros'); openJob(job.id); }
