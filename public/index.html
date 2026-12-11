@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1a1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Registro del Taller">
+<title>Registro del Taller</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #141414; --card: #1f1f1f; --card2: #262626; --line: #3a3a3a;
+    --text: #f2f2f2; --muted: #b3b3b3; --accent: #f5a623; --accent2: #ffb340;
+    --green: #2ecc71; --red: #e74c3c; --blue: #3498db; --yellow: #f1c40f;
+  }
+  html, body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 17px; line-height: 1.45; }
+  body { max-width: 640px; margin: 0 auto; min-height: 100vh; padding-bottom: 90px; }
+  h1 { font-size: 22px; }
+  h2 { font-size: 19px; margin: 14px 0 8px; }
+  h3 { font-size: 17px; margin: 12px 0 6px; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .small { font-size: 14px; }
+
+  /* ---------- Header ---------- */
+  header.app-header { position: sticky; top: 0; z-index: 20; background: #1a1a1a; border-bottom: 2px solid var(--accent); padding: 12px 14px; }
+  header.app-header .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  header.app-header .title { font-size: 20px; font-weight: 800; }
+  header.app-header .title span { color: var(--accent); }
+  .badge { display: inline-block; min-width: 24px; height: 24px; line-height: 24px; text-align: center; background: var(--red); color: #fff; border-radius: 12px; font-size: 13px; font-weight: 700; padding: 0 6px; vertical-align: middle; }
+
+  /* ---------- Botones ---------- */
+  button, .btn { font-family: inherit; font-size: 17px; font-weight: 700; min-height: 52px; padding: 12px 18px; border: none; border-radius: 12px; cursor: pointer; background: var(--accent); color: #1a1a1a; }
+  button:active, .btn:active { opacity: .8; }
+  button:disabled { opacity: .5; }
+  .btn-secondary { background: var(--card2); color: var(--text); border: 1px solid var(--line); }
+  .btn-danger { background: var(--red); color: #fff; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-blue { background: var(--blue); color: #fff; }
+  .btn-block { display: block; width: 100%; margin: 8px 0; }
+  .btn-small { min-height: 44px; padding: 8px 12px; font-size: 15px; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-row > * { flex: 1; min-width: 120px; }
+  .icon-btn { min-height: 44px; padding: 8px 14px; font-size: 15px; }
+
+  /* ---------- Formularios ---------- */
+  label { display: block; font-weight: 700; margin: 12px 0 4px; font-size: 15px; }
+  label .opt { font-weight: 400; color: var(--muted); font-size: 13px; }
+  input, select, textarea { width: 100%; font-family: inherit; font-size: 17px; padding: 13px 12px; border-radius: 10px; border: 1px solid var(--line); background: #2a2a2a; color: var(--text); min-height: 52px; }
+  textarea { min-height: 90px; resize: vertical; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+  /* ---------- Tarjetas / listas ---------- */
+  .view { padding: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .card h3 { margin-top: 0; }
+  .card .line { margin: 3px 0; }
+  .card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { display: inline-block; padding: 4px 10px; border-radius: 20px; font-size: 13px; font-weight: 700; background: var(--card2); border: 1px solid var(--line); }
+  .chip.en_taller { background: #1d3a5f; color: #9ecfff; }
+  .chip.esperando_partes { background: #5f4a1d; color: #ffd98a; }
+  .chip.listo { background: #1d5f33; color: #9ee8bb; }
+  .chip.entregado { background: #333; color: #aaa; }
+  .chip.pendiente { background: #5f4a1d; color: #ffd98a; }
+  .chip.convertido { background: #1d5f33; color: #9ee8bb; }
+  .chip.descartado { background: #333; color: #aaa; }
+  .money { font-weight: 800; }
+  .total-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .total-row:last-child { border-bottom: none; }
+  .total-row.grand { font-size: 19px; font-weight: 800; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+
+  /* ---------- Pestañas ---------- */
+  nav.tabs { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 640px; display: flex; background: #1a1a1a; border-top: 2px solid var(--line); z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
+  nav.tabs button { flex: 1; background: none; color: var(--muted); border-radius: 0; min-height: 64px; font-size: 13px; padding: 8px 2px; border-top: 3px solid transparent; }
+  nav.tabs button.active { color: var(--accent); border-top-color: var(--accent); }
+  nav.tabs button .tab-icon { display: block; font-size: 22px; line-height: 1.1; }
+
+  /* ---------- Auth ---------- */
+  .auth-wrap { padding: 24px 16px; }
+  .logo { text-align: center; margin: 20px 0 24px; }
+  .logo .big { font-size: 34px; font-weight: 800; }
+  .logo .big span { color: var(--accent); }
+  .auth-toggle { display: flex; gap: 8px; margin-bottom: 16px; }
+  .auth-toggle button { flex: 1; background: var(--card2); color: var(--muted); }
+  .auth-toggle button.active { background: var(--accent); color: #1a1a1a; }
+
+  /* ---------- Modal ---------- */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.7); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+  .modal { background: var(--card); width: 100%; max-width: 640px; max-height: 88vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 18px 16px 30px; }
+  .modal h2 { margin-top: 0; }
+
+  /* ---------- Fotos ---------- */
+  .photos-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+  .photo-item { background: var(--card2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .photo-item img { width: 100%; height: 150px; object-fit: cover; display: block; }
+  .photo-item .cap { padding: 8px; font-size: 13px; }
+  .photo-item .cap button { min-height: 38px; padding: 6px 10px; font-size: 13px; margin-top: 6px; }
+
+  .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+  .toolbar input { flex: 1; }
+  .summary-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 80px; background: #333; color: #fff; border: 1px solid var(--line); padding: 12px 18px; border-radius: 10px; z-index: 100; max-width: 90%; text-align: center; font-size: 15px; }
+  .back-btn { margin-bottom: 10px; }
+  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .kv:last-child { border-bottom: none; }
+  .kv b { text-align: right; }
+  .section-box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .row-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .row-item:last-child { border-bottom: none; }
+</style>
+</head>
+<body>
+
+<!-- ============ PANTALLA LOGIN / REGISTRO ============ -->
+<section id="screen-auth" class="auth-wrap">
+  <div class="logo">
+    <div class="big">🔧 Registro <span>del Taller</span></div>
+    <p class="muted">Carros, trabajadores, préstamos y presupuestos</p>
+  </div>
+
+  <div class="auth-toggle">
+    <button id="tab-login" class="active" type="button" onclick="showAuthTab('login')">Entrar</button>
+    <button id="tab-register" type="button" onclick="showAuthTab('register')">Crear cuenta</button>
+  </div>
+
+  <!-- Login -->
+  <form id="form-login" onsubmit="doLogin(event)">
+    <label for="login-email">Correo</label>
+    <input id="login-email" type="email" required autocomplete="email" placeholder="tu@correo.com">
+    <label for="login-password">Contraseña</label>
+    <input id="login-password" type="password" required autocomplete="current-password" placeholder="Tu contraseña">
+    <button class="btn-block" type="submit" style="margin-top:18px">Entrar</button>
+    <p id="login-error" class="muted" style="color:#ff8a80"></p>
+    <p id="login-pending" class="hidden" style="color:var(--yellow); font-weight:700; margin-top:10px;">Tu cuenta está pendiente de aprobación por el dueño del taller. Pídele que te apruebe para poder entrar.</p>
+  </form>
+
+  <!-- Registro -->
+  <form id="form-register" class="hidden" onsubmit="doRegister(event)">
+    <label for="reg-name">Tu nombre</label>
+    <input id="reg-name" type="text" required autocomplete="name" placeholder="Ej. Ricardo Orlan López">
+    <label for="reg-email">Correo</label>
+    <input id="reg-email" type="email" required autocomplete="email" placeholder="tu@correo.com">
+    <label for="reg-password">Contraseña</label>
+    <input id="reg-password" type="password" required minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+    <label for="reg-code">Código del taller <span class="opt">(opcional)</span></label>
+    <input id="reg-code" type="text" autocomplete="off" placeholder="Ej. A3K9Q2 — si te lo pasó el dueño" oninput="toggleTallerName()">
+    <p class="hint">Si tienes código, te unes a ese taller como patrón (el dueño debe aprobarte). Si no tienes código, creas un taller nuevo y eres el dueño.</p>
+    <div id="wrap-taller-name">
+      <label for="reg-taller">Nombre del taller nuevo</label>
+      <input id="reg-taller" type="text" autocomplete="organization" placeholder="Ej. Taller López">
+    </div>
+    <button class="btn-block" type="submit" style="margin-top:18px">Crear cuenta</button>
+    <p id="register-error" class="muted" style="color:#ff8a80"></p>
+    <p id="register-ok" class="hidden" style="color:var(--green); font-weight:700; margin-top:10px;"></p>
+  </form>
+</section>
+
+<!-- ============ APP ============ -->
+<section id="screen-app" class="hidden">
+  <header class="app-header">
+    <div class="row">
+      <div>
+        <div class="title">🔧 Registro <span>del Taller</span></div>
+        <div class="muted small" id="header-user"></div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button id="btn-approvals" class="btn-secondary icon-btn hidden" type="button" onclick="showApprovals()">Aprobaciones <span id="pending-badge" class="badge hidden">0</span></button>
+        <button class="btn-secondary icon-btn" type="button" onclick="doLogout()">Salir</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CARROS -->
+  <div id="view-carros" class="view">
+    <div class="summary-chips" id="summary-chips"></div>
+    <div class="toolbar">
+      <input id="search-carros" type="search" placeholder="Buscar cliente, placas o nº de serie…" oninput="renderJobs()">
+      <select id="filter-estado" style="width:150px" onchange="renderJobs()">
+        <option value="">Todos</option>
+        <option value="en_taller">En taller</option>
+        <option value="esperando_partes">Esperando partes</option>
+        <option value="listo">Listo</option>
+        <option value="entregado">Entregado</option>
+      </select>
+    </div>
+    <button class="btn-block" type="button" onclick="openJobForm()">+ Registrar carro</button>
+    <div id="jobs-list"></div>
+  </div>
+
+  <!-- DETALLE DEL CARRO -->
+  <div id="view-job" class="view hidden">
+    <button class="btn-secondary btn-small back-btn" type="button" onclick="backToJobs()">← Volver a Carros</button>
+    <div id="job-detail"></div>
+  </div>
+
+  <!-- TRABAJADORES -->
+  <div id="view-trabajadores" class="view hidden">
+    <div class="btn-row">
+      <button type="button" onclick="openWorkerForm()">+ Agregar trabajador</button>
+      <button class="btn-secondary" type="button" onclick="seedWorkers(true)">Sembrar 5 trabajadores</button>
+    </div>
+    <div id="workers-list" style="margin-top:12px"></div>
+    <div id="worker-detail"></div>
+  </div>
+
+  <!-- PRÉSTAMOS -->
+  <div id="view-prestamos" class="view hidden">
+    <button class="btn-block" type="button" onclick="openLoanForm()">+ Agregar préstamo</button>
+    <div id="loans-list" style="margin-top:12px"></div>
+  </div>
+
+  <!-- PRESUPUESTOS -->
+  <div id="view-presupuestos" class="view hidden">
+    <div class="toolbar">
+      <input id="search-presupuestos" type="search" placeholder="Buscar cliente, placas o nº de serie…" oninput="renderQuotes()">
+    </div>
+    <button class="btn-block" type="button" onclick="openQuoteForm()">+ Nuevo presupuesto</button>
+    <div id="quotes-list" style="margin-top:12px"></div>
+  </div>
+
+  <!-- APROBACIONES (solo dueño) -->
+  <div id="view-aprobaciones" class="view hidden">
+    <button class="btn-secondary btn-small back-btn" type="button" onclick="switchTab('carros')">← Volver</button>
+    <h2>Cuentas pendientes de aprobación</h2>
+    <div id="pending-list"></div>
+  </div>
+
+  <nav class="tabs">
+    <button type="button" data-tab="carros" class="active" onclick="switchTab('carros')"><span class="tab-icon">🚗</span>Carros</button>
+    <button type="button" data-tab="trabajadores" onclick="switchTab('trabajadores')"><span class="tab-icon">👷</span>Trabajadores</button>
+    <button type="button" data-tab="prestamos" onclick="switchTab('prestamos')"><span class="tab-icon">💵</span>Préstamos</button>
+    <button type="button" data-tab="presupuestos" onclick="switchTab('presupuestos')"><span class="tab-icon">📋</span>Presupuestos</button>
+  </nav>
+</section>
+
+<!-- Modal genérico -->
+<div id="modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this) closeModal()">
+  <div class="modal" id="modal-box"></div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
