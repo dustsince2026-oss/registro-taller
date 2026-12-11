@@ -10,7 +10,9 @@ NO hay cobros ni planes construidos).
 - **Carros**: registro al ingresar (cliente, carro, trabajo, daños previos
   con fotos de evidencia y nota por foto), partes (falta / pedida /
   llegada), fecha de ingreso y salida estimada que se recorre sola un día
-  por cada día en espera de partes.
+  por cada día en espera de partes. Al entrar un carro, arriba del
+  detalle sale el cuadro de **fotos de entrada** para tomarle fotos de
+  cómo llegó, ahí mismo.
 - **Identificación flexible del carro**: placas, número de serie, o
   ninguno (carros recién importados sin placas). Nunca bloquea guardar.
 - **Trabajadores**: 5 con nombre editable; por carro, cuánto le toca, día
@@ -21,15 +23,21 @@ NO hay cobros ni planes construidos).
 - **Adelantos**: por trabajo asignado, cuánto se le ha dado al trabajador
   y cuánto le falta.
 - **Préstamos**: pestaña aparte, a quién, cuánto, abonos y saldo.
-- **Presupuestos**: al crear se elige qué sigue con el carro:
+- **Presupuesto primero**: el presupuesto es el primer paso y la única
+  captura de datos del carro. Al crearlo se elige qué sigue:
   **Se queda al trabajo** (entra directo a Carros),
   **Agendado** (con fecha; el botón "Ya llegó: ingresarlo al taller"
   se activa el día de la cita, con "Reagendar" para moverla) o
   **En espera** (queda guardado en Presupuestos, con el botón de
-  ingreso siempre activo). Se buscan por cliente, placas o número de
-  serie; al ingresar, el carro se crea con toda la información y el
-  precio, sin volver a capturar nada. En Carros y en Presupuestos
-  aparece el aviso de llegadas ("Hoy llega" / "Mañana llega").
+  ingreso siempre activo). Al ingresar, el carro se crea con toda la
+  información y el precio, sin volver a capturar nada (solo salida
+  estimada, anticipo y daños previos opcionales). El botón
+  "+ Registrar carro (sin presupuesto)" es solo para el que llega sin
+  presupuesto: abre el mismo formulario de presupuesto y sus datos
+  también se guardan como presupuesto, así todo carro en el taller
+  tiene su presupuesto detrás. Se buscan por cliente, placas o número
+  de serie. En Carros y en Presupuestos aparece el aviso de llegadas
+  ("Hoy llega" / "Mañana llega").
 - **Cuentas**: Orlan es el **dueño de la aplicación** (ve todos los
   talleres, entra a cualquiera a ayudar y aprueba cuentas); el patrón
   es el **dueño de su taller** (lo crea él, queda pendiente hasta que

@@ -239,25 +239,41 @@ nombre de SU dueño con "(dueño)".
   cliente, carro, trabajo, extras, total, anticipo, saldo; compartir con
   `navigator.share` con archivo si se puede, si no descargar) y botón
   WhatsApp (abre `wa.me/<tel>` con el presupuesto en texto).
+  **Fotos de entrada:** cuando un carro entra al taller, arriba del
+  detalle sale un cuadro destacado ("Fotos de entrada") para tomarle
+  fotos de cómo llegó, con cámara y nota; aparece mientras el carro no
+  tenga fotos. La sección de Fotos del detalle se queda para las demás
+  fotos.
 - Trabajadores: lista de 5 (sembrar si vacía), renombrar, agregar,
   borrar; al picar uno: sus trabajos con pago, adelantos y saldo, y sus
   préstamos con saldo.
 - Préstamos: lista con persona, monto, abonos, saldo; agregar préstamo
   (elegir trabajador o escribir persona), agregar abono, borrar.
-- Presupuestos: lista con buscador (cliente o placas), tarjeta con
-  cliente, carro, trabajo, precio, fecha y estado ("En espera",
-  "Agendado", "Convertido", "Descartado"); al crear se elige "Se queda
-  al trabajo" (pide ingreso, salida estimada y anticipo opcional y el
-  carro pasa directo a Carros), "Agendado" (pide fecha) o "En espera".
+- Presupuestos (presupuesto primero, 2026-12-10): el presupuesto es el
+  primer paso y la única captura de datos del carro. Lista con buscador
+  (cliente o placas), tarjeta con cliente, carro, trabajo, precio, fecha
+  y estado ("En espera", "Agendado", "Convertido", "Descartado"); al
+  crear se elige "Se queda al trabajo" (pide ingreso, salida estimada,
+  anticipo y daños previos opcionales y el carro pasa directo a Carros),
+  "Agendado" (pide fecha) o "En espera". Al ingresar un carro (por
+  "Se queda" o por "Ya llegó") NO se vuelve a llenar nada: toma todo del
+  presupuesto y solo pide salida estimada, anticipo y daños previos
+  opcionales. El botón "+ Registrar carro (sin presupuesto)" de Carros
+  es solo para el que llega sin presupuesto: abre el mismo formulario de
+  presupuesto con "Se queda" fijo, y sus datos también se guardan como
+  presupuesto. En el servidor, `create-job` directo también crea el
+  presupuesto ya convertido ligado al carro (`autoQuoteForJob`), así
+  TODO carro en el taller tiene su presupuesto detrás, sin importar por
+  qué camino entró (el presupuesto es la única fuente de datos).
   En un agendado, el botón "Ya llegó: ingresarlo al taller" está
   desactivado hasta el día de la cita (ese día se activa y pide fecha
-  de ingreso, salida estimada y anticipo opcional); "Reagendar" mueve
-  la fecha, "Quitar la fecha" lo vuelve a "En espera" y "Ya no vino"
-  lo descarta. En un presupuesto en espera el botón de ingreso está
-  siempre activo y hay "Agendar su llegada" para ponerle fecha.
-  Banner "Aviso de llegadas" ("Hoy llega" / "Mañana llega") en Carros
-  y en Presupuestos. El aviso de la tarde anterior (~17:45) NO lo
-  manda esta app: necesita su propio mecanismo programado.
+  de ingreso, salida estimada, anticipo y daños previos opcionales);
+  "Reagendar" mueve la fecha, "Quitar la fecha" lo vuelve a "En espera"
+  y "Ya no vino" lo descarta. En un presupuesto en espera el botón de
+  ingreso está siempre activo y hay "Agendar su llegada" para ponerle
+  fecha. Banner "Aviso de llegadas" ("Hoy llega" / "Mañana llega") en
+  Carros y en Presupuestos. El aviso de la tarde anterior (~17:45) NO
+  lo manda esta app: necesita su propio mecanismo programado.
 - PWA: `manifest.json` + `sw.js` (caché de estáticos, red para /api).
   Iconos `icon-192.png`, `icon-512.png` e `icon.webp` (carro azul con
   pistola de pintar, igual que el logo).

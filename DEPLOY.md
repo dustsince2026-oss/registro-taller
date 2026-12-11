@@ -170,6 +170,31 @@ curl -s -X POST $URL/api/summary -H 'Content-Type: application/json' -d '{}'
       (artifact `registro-del-taller`) si Orlan ya registró carros ahí:
       hoy la versión compartida arranca vacía.
 
+## Actualización 2026-12-10 — Presupuesto primero + fotos al entrar
+
+- **Sin SQL nuevo**: la tabla `quotes` ya tiene `job_id` y el estado
+  `'convertido'` en el CHECK; los daños previos ya viven en `jobs`.
+  No hace falta correr ninguna migración nueva para este cambio.
+- **Archivos cambiados (subir a GitHub en el orden de arriba)**:
+  `api/_lib/handlers.js` (presupuesto automático en `create-job`,
+  daños previos al entrar), `public/app.js` (formulario de
+  presupuesto en modo "llegó sin presupuesto", cuadro de fotos de
+  entrada), `public/index.html` (botón "+ Registrar carro (sin
+  presupuesto)" + pista del flujo), `public/sw.js` (caché `v4`),
+  `CONTRACT.md`, `README.md`, `DEPLOY.md`.
+- **Pruebas de humo nuevas** (además del Paso 7):
+  1. Crear un presupuesto "Se queda al trabajo" → el carro aparece en
+     Carros con los datos del presupuesto, sin recapturar nada; arriba
+     del detalle sale el cuadro "Fotos de entrada".
+  2. Subir una foto de entrada desde el detalle (cámara) → aparece en
+     el carro y el cuadro de fotos de entrada ya no sale.
+  3. Crear un presupuesto "Agendado" para hoy y convertirlo con
+     "Ya llegó" → el carro entra con los datos del presupuesto; solo
+     pide salida estimada, anticipo y daños previos.
+  4. Botón "+ Registrar carro (sin presupuesto)" → abre el formulario
+     de presupuesto, guarda, el carro entra al taller Y en
+     Presupuestos aparece su presupuesto como "Convertido".
+
 ## Si algo falla
 
 - `/api/*` da 404: el preset de Vercel quedó en "Other". Cambiar a
