@@ -5,11 +5,14 @@ web + Vercel + Supabase). NO se ha desplegado nada todavía: no existe
 proyecto Supabase, repo ni proyecto Vercel para esta app.
 
 Lecciones que ya se aplicaron en el código (de `~/AGENTS.md`):
-- El entrypoint en vivo es `server.js` (los `api/*.js` NO se ejecutan).
+- En Vercel, `/api/*` va a la función serverless `api/index.js`, que
+  reutiliza el manejador de `server.js` (el rewrite de `vercel.json`
+  apunta ahí; NO reescribir todo a `/server.js`, que hace que Vercel
+  sirva el SPA en vez de la API).
 - Vercel con preset **Node** (con "Other" la página carga pero `/api/*`
   da 404).
-- `vercel.json` SIN bloque `functions` (este repo no tiene archivos de
-  función en `api/`, solo `api/_lib/`).
+- `vercel.json` lleva solo los rewrites (`/api/*` → función,
+  resto → SPA); sin bloque `functions`.
 - El SQL lleva RLS activado y GRANTs a `service_role` (sin esto la API
   da "permission denied").
 
@@ -20,10 +23,14 @@ que ningún commit intermedio falle el build por un archivo que falta:
 
 1. Raíz: `package.json`, `server.js`, `vercel.json`, `.gitignore`,
    `README.md`, `DEPLOY.md`, `CONTRACT.md`,
-   `migration-registro-taller-2026-12-10.sql`
-2. `api/_lib/`: `auth.js`, `store.js`, `handlers.js`
-3. `public/`: `index.html`, `app.js`, `sw.js`, `manifest.json`,
-   `icon-192.png`, `icon-512.png`
+   `migration-registro-taller-2026-12-10.sql`,
+   `migration-registro-taller-2026-12-11-presupuestos.sql`,
+   `migration-registro-taller-2026-12-11-roles.sql`
+2. `api/`: `index.js` (envoltura serverless de `server.js`)
+3. `api/_lib/`: `auth.js`, `store.js`, `handlers.js`
+4. `public/`: `index.html`, `app.js`, `sw.js`, `manifest.json`,
+   `icon-192.png`, `icon-512.png`, `icon.webp`, `logo-taller.png`,
+   `taller-fondo.webp`
 
 NO subas `data/` (está en `.gitignore`; solo pruebas locales).
 
@@ -43,6 +50,14 @@ NO subas `data/` (está en `.gitignore`; solo pruebas locales).
    `photos`, `job_extras`, `job_advances`, `wait_periods`, `loans`,
    `loan_payments`, `quotes`), activar RLS en todas, dar los GRANTs a
    `service_role` y crear el bucket privado `taller-fotos`.
+4. Después corre `migration-registro-taller-2026-12-11-presupuestos.sql`
+   (presupuestos con 3 opciones: agrega el estado `agendado` y la
+   columna `fecha_agendada` a `quotes`; no toca los datos existentes).
+5. Después corre `migration-registro-taller-2026-12-11-roles.sql`
+   (modelo de roles: rol `app` para el dueño de la aplicación,
+   `taller_id` nullable, la primera cuenta pasa a ser el dueño de la
+   aplicación y se borra su taller vacío — con guardas: si el taller
+   tuviera carros, NO se borra nada).
 4. Verificar con estas consultas (deben devolver lo esperado):
    ```sql
    select count(*) from information_schema.tables
@@ -98,18 +113,28 @@ curl -s -X POST $URL/api/summary -H 'Content-Type: application/json' -d '{}'
 
 ## Paso 6 — Primer uso (cuentas)
 
-1. **Orlan entra primero**: abre la app → "Crear cuenta" → nombre,
-   correo, contraseña, nombre del taller (ej. "Taller Orlan").
-   Queda como **dueño** y la app le muestra el **código del taller**
-   (6 caracteres). Que lo apunte o lo mande por WhatsApp.
-2. **El patrón**: abre la app → "Crear cuenta" → sus datos + el código
-   del taller. Su cuenta queda **pendiente de aprobación** y el login
-   le dice que espere.
+1. **Orlan (dueño de la aplicación)**: su cuenta ya existe (es la
+   primera, la creó al desplegar). Entra a la app y ve "Talleres"
+   (vacío hasta que alguien cree uno) y "Aprobaciones".
+2. **El patrón (dueño del taller)**: abre la app → "Crear cuenta" →
+   sus datos + nombre de SU taller (ej. "Taller López"). Su cuenta
+   queda **pendiente de aprobación** y el login le dice que espere.
+   La app le muestra su código de taller (6 caracteres) para que lo
+   apunte.
 3. **Orlan aprueba**: entra a la app → botón "Aprobaciones" → ve al
-   patrón pendiente → "Aprobar". Desde ahí el patrón ya puede entrar
-   con su correo y contraseña y ve exactamente lo mismo que Orlan.
-4. En "Trabajadores", si la lista viene vacía, se siembran solos los 5
-   trabajadores (Trabajador 1..5); Orlan les cambia el nombre.
+   patrón pendiente ("Dueño de taller nuevo") → "Aprobar". Desde ahí
+   el patrón ya puede entrar con su correo y contraseña. En el
+   encabezado de su taller se lee "Taller López · [su nombre] (dueño)".
+4. **Orlan entra al taller del patrón**: botón "Talleres" → elige el
+   taller → ve todo y puede ayudar a administrar (registrar carros,
+   presupuestos, préstamos). El dueño del taller sigue siendo el
+   patrón.
+5. **Si el patrón quiere invitar a alguien a su taller**: le comparte
+   su código de taller (se ve en Carros, arriba). Esa persona crea su
+   cuenta con el código, queda pendiente y el patrón (o Orlan) la
+   aprueba en "Aprobaciones".
+6. En "Trabajadores", si la lista viene vacía, se siembran solos los 5
+   trabajadores (Trabajador 1..5); les cambian el nombre.
 
 ## Paso 7 — Prueba de humo (con la app ya en vivo)
 
@@ -117,9 +142,14 @@ curl -s -X POST $URL/api/summary -H 'Content-Type: application/json' -d '{}'
    guardarse sin error.
 2. Registrar un carro sin placas ni serie → debe guardarse.
 3. Crear un presupuesto pendiente sin placas, buscarlo por número de
-   serie, y convertirlo con "Pasar al taller" → el carro aparece con el
-   precio y la serie, sin volver a capturar nada.
-4. En un carro: agregar una parte, un extra (el total sube solo),
+   serie, y convertirlo con "Ya llegó: ingresarlo al taller" → el carro
+   aparece con el precio y la serie, sin volver a capturar nada.
+4. Presupuestos con 3 opciones: crear uno "Se queda al trabajo" → el
+   carro aparece directo en Carros; crear uno "Agendado" con fecha de
+   mañana → el botón "Ya llegó" sale desactivado y con "Reagendar";
+   crear uno "En espera" → queda en Presupuestos con el botón de
+   ingreso siempre activo.
+5. En un carro: agregar una parte, un extra (el total sube solo),
    asignar trabajador con pago, anotar un adelanto (el saldo baja),
    ponerlo en espera de partes (la salida se recorre).
 5. En Préstamos: registrar un préstamo y un abono (el saldo baja).

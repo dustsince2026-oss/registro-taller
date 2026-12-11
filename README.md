@@ -21,24 +21,46 @@ NO hay cobros ni planes construidos).
 - **Adelantos**: por trabajo asignado, cuánto se le ha dado al trabajador
   y cuánto le falta.
 - **Préstamos**: pestaña aparte, a quién, cuánto, abonos y saldo.
-- **Presupuestos pendientes**: cotizaciones de carros que todavía no
-  entran (cliente, carro, trabajo, precio, fecha); se buscan por cliente,
-  placas o número de serie; con un toque se convierten en trabajo al
-  taller con toda la información y el precio, sin volver a capturar nada.
-- **Cuentas**: Orlan es dueño (crea el taller y aprueba cuentas); el
-  patrón se registra con el código del taller y entra cuando Orlan lo
-  aprueba. Los trabajadores no tienen cuenta.
+- **Presupuestos**: al crear se elige qué sigue con el carro:
+  **Se queda al trabajo** (entra directo a Carros),
+  **Agendado** (con fecha; el botón "Ya llegó: ingresarlo al taller"
+  se activa el día de la cita, con "Reagendar" para moverla) o
+  **En espera** (queda guardado en Presupuestos, con el botón de
+  ingreso siempre activo). Se buscan por cliente, placas o número de
+  serie; al ingresar, el carro se crea con toda la información y el
+  precio, sin volver a capturar nada. En Carros y en Presupuestos
+  aparece el aviso de llegadas ("Hoy llega" / "Mañana llega").
+- **Cuentas**: Orlan es el **dueño de la aplicación** (ve todos los
+  talleres, entra a cualquiera a ayudar y aprueba cuentas); el patrón
+  es el **dueño de su taller** (lo crea él, queda pendiente hasta que
+  Orlan lo aprueba, y su nombre sale con "(dueño)" en el encabezado).
+  Con el código de su taller puede invitar más miembros. Otros
+  talleres se registran igual: crean su taller, Orlan los aprueba y
+  cada uno solo ve lo suyo. Los trabajadores no tienen cuenta.
 
 ## Estructura
 
-- `server.js` — entrypoint (http nativo; sirve `public/` y `/api/*`).
+- `server.js` — entrypoint local (http nativo; sirve `public/` y
+  `/api/*`); exporta `handleRequest` para que lo reutilice la función
+  serverless de Vercel.
+- `api/index.js` — función serverless de Vercel para `/api/*`
+  (envoltura de `handleRequest`).
 - `api/_lib/handlers.js` — 41 endpoints (ver `CONTRACT.md`).
 - `api/_lib/store.js` — doble adaptador: archivo local `data/db.json`
   (desarrollo) y Supabase (producción).
 - `api/_lib/auth.js` — contraseñas scrypt + token HMAC (30 días).
-- `public/` — PWA móvil en español (sin frameworks ni CDNs).
+- `public/` — PWA móvil en español (sin frameworks ni CDNs); fondo de
+  taller (`taller-fondo.webp`), logo (`logo-taller.png`) e íconos
+  (`icon-192.png`, `icon-512.png`, `icon.webp`).
 - `migration-registro-taller-2026-12-10.sql` — 12 tablas + RLS + GRANTs
   + bucket privado `taller-fotos`.
+- `migration-registro-taller-2026-12-11-presupuestos.sql` — estado
+  `agendado` + `fecha_agendada` en `quotes` (presupuestos con 3
+  opciones; correr después de la migración inicial).
+- `migration-registro-taller-2026-12-11-roles.sql` — modelo de roles
+  (rol `app` para el dueño de la aplicación, `taller_id` nullable,
+  primera cuenta = dueño de la aplicación, borrado seguro del taller
+  vacío de Orlan; correr después de las dos anteriores).
 - `CONTRACT.md` — contrato completo (esquema, reglas, endpoints).
 - `DEPLOY.md` — checklist de despliegue paso a paso.
 

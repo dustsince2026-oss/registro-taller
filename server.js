@@ -96,6 +96,13 @@ async function handleRequest(req, res) {
     // da 403 a quien no sea del taller.
     if (url.pathname === '/api/photo-file') {
       const result = await dispatch('photo-file', { body: {}, query, token: tokenFromReq({ ...req, query, headers: req.headers }) });
+      // dispatch puede devolver un error (401 sin sesión, 403 otro
+      // taller, 400 dueño de la app sin taller elegido): reenviarlo
+      // como JSON en vez de romper con 500 por falta de result.file.
+      if (!result.file) {
+        res.writeHead(result.status || 500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(result.data || { ok: false, error: 'Error del servidor.' }));
+      }
       res.writeHead(200, {
         'Content-Type': result.file.mimeType,
         'Content-Disposition': `inline; filename="${result.file.filename}"`,
