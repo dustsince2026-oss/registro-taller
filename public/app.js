@@ -61,7 +61,7 @@ const state = {
   token: localStorage.getItem(TOKEN_KEY) || null,
   user: null, taller: null,
   jobs: [], workers: [], loans: [], quotes: [], pending: [],
-  currentJob: null, currentWorkerId: null, workersSeeded: false,
+  currentJob: null, currentWorkerId: null, workersSeeded: false, workersLoaded: false, workerFormReturn: null,
   // Dueño de la aplicación: no tiene taller propio; entra a un taller
   // eligiéndolo (viewTallerId) y el servidor filtra por ese taller.
   isAppOwner: false, viewTallerId: null, talleres: [],
@@ -182,6 +182,7 @@ function showApp() {
 }
 function showLogin() {
   state.user = null; state.taller = null; state.viewTallerId = null; state.isAppOwner = false; state.talleres = [];
+  state.workers = []; state.workersLoaded = false; state.workersSeeded = false;
   $('screen-app').classList.add('hidden');
   $('screen-auth').classList.remove('hidden');
   $('login-pending').classList.add('hidden');
@@ -324,6 +325,7 @@ async function loadTalleres() {
 }
 async function enterTaller(tallerId) {
   state.viewTallerId = tallerId;
+  state.workers = []; state.workersLoaded = false; state.workersSeeded = false;
   await loadSession();
   if (state.viewTallerId) switchTab('carros');
 }
@@ -699,7 +701,8 @@ async function addAdvance(jobId) {
 async function removeAdvance(advanceId, jobId) {
   try { await api('remove-advance', { advanceId }); reloadJob(jobId); } catch (err) { showError(err.message); }
 }
-function openAssignForm(jobId) {
+async function openAssignForm(jobId) {
+  try { await ensureWorkers(); } catch (err) { showError(err.message); }
   const j = state.currentJob;
   const currentWorker = pick(j, 'trabajadorId', 'trabajador_id');
   const currentPago = pick(j, 'pagoTrabajador', 'pago_trabajador');
@@ -838,18 +841,32 @@ function sendWhatsApp(jobId) {
 }
 
 /* ---------------- TRABAJADORES ---------------- */
+/* Carga los trabajadores del taller (con siembra inicial si no hay).
+   OJO: state.workers solo se llenaba al entrar a la pestaña
+   Trabajadores; si el usuario iba directo a Préstamos, el select del
+   formulario salía vacío. Todo formulario que liste trabajadores debe
+   pasar por ensureWorkers() antes de renderizar. */
+async function fetchWorkers() {
+  const data = await api('list-workers', {});
+  state.workers = data.workers || data.items || [];
+  if (state.workers.length === 0 && !state.workersSeeded) {
+    state.workersSeeded = true;
+    try {
+      await api('seed-workers', {});
+      const data2 = await api('list-workers', {});
+      state.workers = data2.workers || data2.items || [];
+    } catch (e) { /* si el seed falla, se muestra la lista vacía */ }
+  }
+  state.workersLoaded = true;
+  return state.workers;
+}
+async function ensureWorkers(force) {
+  if (force || !state.workersLoaded) await fetchWorkers();
+  return state.workers;
+}
 async function loadWorkers() {
   try {
-    const data = await api('list-workers', {});
-    state.workers = data.workers || data.items || [];
-    if (state.workers.length === 0 && !state.workersSeeded) {
-      state.workersSeeded = true;
-      try {
-        await api('seed-workers', {});
-        const data2 = await api('list-workers', {});
-        state.workers = data2.workers || data2.items || [];
-      } catch (e) { /* si el seed falla, se muestra la lista vacía */ }
-    }
+    await fetchWorkers();
     renderWorkers();
   } catch (err) { showError(err.message); }
 }
@@ -880,7 +897,8 @@ function renderWorkers() {
   }).join('') : '<p class="empty">No hay trabajadores. Usa "Sembrar 5 trabajadores" o agrega uno.</p>';
   if (state.currentWorkerId) showWorkerDetail(state.currentWorkerId, true);
 }
-function openWorkerForm(editId) {
+function openWorkerForm(editId, returnTo) {
+  state.workerFormReturn = returnTo || null;
   const w = editId ? state.workers.find((x) => x.id === editId) : null;
   openModal(`<h2>${w ? 'Renombrar trabajador' : 'Agregar trabajador'}</h2>
   <form onsubmit="saveWorker(event, ${w ? w.id : 'null'})">
@@ -896,7 +914,11 @@ async function saveWorker(e, id) {
   try {
     if (id) await api('rename-worker', { id, nombre });
     else await api('add-worker', { nombre });
-    closeModal(); toast('Trabajador guardado.'); loadWorkers();
+    toast('Trabajador guardado.');
+    await ensureWorkers(true);
+    const returnTo = state.workerFormReturn; state.workerFormReturn = null;
+    if (returnTo === 'loan') { openLoanForm(); return; }
+    closeModal(); loadWorkers();
   } catch (err) { showError(err.message); }
 }
 async function deleteWorker(id) {
@@ -931,7 +953,7 @@ async function showWorkerDetail(workerId, keep) {
 /* ---------------- PRÉSTAMOS ---------------- */
 async function loadLoans() {
   try {
-    const data = await api('list-loans', {});
+    const [data] = await Promise.all([api('list-loans', {}), ensureWorkers().catch(() => state.workers)]);
     state.loans = data.loans || data.items || [];
     renderLoans();
   } catch (err) { showError(err.message); }
@@ -957,14 +979,21 @@ function renderLoans() {
     </div>`;
   }).join('') : '<p class="empty">No hay préstamos. Agrega el primero con el botón de arriba.</p>';
 }
-function openLoanForm() {
+async function openLoanForm() {
+  openModal(`<h2>Agregar préstamo</h2><p class="muted">Cargando trabajadores…</p>`);
+  try { await ensureWorkers(); } catch (err) { showError(err.message); }
+  const sinTrabajadores = state.workers.length === 0;
   openModal(`<h2>Agregar préstamo</h2>
   <form onsubmit="saveLoan(event)">
     <label>Trabajador <span class="opt">(opcional)</span></label>
-    <select id="ln-worker" onchange="if(this.value){document.getElementById('ln-persona').value = this.options[this.selectedIndex].text}">
+    ${sinTrabajadores
+      ? `<p class="empty">Todavía no hay trabajadores dados de alta en este taller.</p>
+         <button class="btn-secondary btn-block" type="button" onclick="openWorkerForm(null, 'loan')">+ Agregar trabajador</button>
+         <p class="small muted">O escribe el nombre de la persona abajo y guarda el préstamo igual.</p>`
+      : `<select id="ln-worker" onchange="if(this.value){document.getElementById('ln-persona').value = this.options[this.selectedIndex].text}">
       <option value="">— Escribir persona —</option>
       ${state.workers.map((w) => `<option value="${w.id}">${esc(w.nombre || w.name)}</option>`).join('')}
-    </select>
+    </select>`}
     <label>Persona</label>
     <input id="ln-persona" required placeholder="¿A quién se le prestó?">
     <label>Monto (MXN) *</label>
@@ -979,7 +1008,8 @@ function openLoanForm() {
 }
 async function saveLoan(e) {
   e.preventDefault();
-  const workerId = $('ln-worker').value ? Number($('ln-worker').value) : null;
+  const workerSel = $('ln-worker');
+  const workerId = workerSel && workerSel.value ? Number(workerSel.value) : null;
   try {
     await api('add-loan', { workerId, persona: $('ln-persona').value.trim(), monto: num($('ln-monto').value), motivo: $('ln-motivo').value.trim(), fecha: $('ln-fecha').value || todayISO() });
     closeModal(); toast('Préstamo guardado.'); loadLoans();
