@@ -1,6 +1,6 @@
 /* Registro del Taller — Service Worker
    Caché de archivos estáticos; la API siempre va por red. */
-const CACHE = 'registro-taller-v7';
+const CACHE = 'registro-taller-v8';
 const STATIC_FILES = [
   './',
   './index.html',
