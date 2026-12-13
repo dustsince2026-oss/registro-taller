@@ -61,3 +61,16 @@ test('préstamos con motivo, total y abono', async () => {
   assert.strictEqual(orlan.saldoPrestamos, 2100);
   assert.strictEqual(orlan.prestamos.length, 3);
 });
+
+test('el formulario de préstamo carga trabajadores sin pasar por la pestaña', async () => {
+  // Bug 2026-12-12: state.workers solo se llenaba en la pestaña
+  // Trabajadores; yendo directo a Préstamos el select salía vacío.
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(app, /async function ensureWorkers/);
+  assert.match(app, /async function openLoanForm\(\) \{\n  openModal\(`<h2>Agregar préstamo<\/h2><p class="muted">Cargando trabajadores…<\/p>`\);\n  try \{ await ensureWorkers\(\); \}/);
+  assert.match(app, /ensureWorkers\(\)\.catch/); // loadLoans también los carga
+  assert.match(app, /Todavía no hay trabajadores dados de alta en este taller/);
+  assert.match(app, /openWorkerForm\(null, 'loan'\)/);
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  assert.match(sw, /registro-taller-v7/);
+});
