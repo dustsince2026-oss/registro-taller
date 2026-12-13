@@ -71,6 +71,14 @@ test('el formulario de préstamo carga trabajadores sin pasar por la pestaña', 
   assert.match(app, /ensureWorkers\(\)\.catch/); // loadLoans también los carga
   assert.match(app, /Todavía no hay trabajadores dados de alta en este taller/);
   assert.match(app, /openWorkerForm\(null, 'loan'\)/);
+  // Orlan 2026-12-12: donde decía "Persona" que diga "Motivo".
+  // El trabajador se elige de la lista y el campo de texto es Motivo;
+  // el nombre a mano solo aparece si no hay trabajadores dados de alta.
+  assert.doesNotMatch(app, /<label>Persona<\/label>/);
+  assert.doesNotMatch(app, /Escribir persona/);
+  assert.match(app, /— Elige trabajador —/);
+  assert.match(app, /<label>Motivo <span class="opt">\(¿para qué se le prestó\?\)<\/span><\/label>\n    <input id="ln-motivo"/);
+  assert.match(app, /<label>Nombre <span class="opt">\(o escríbelo a mano\)<\/span><\/label>/);
   const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-  assert.match(sw, /registro-taller-v7/);
+  assert.match(sw, /registro-taller-v8/);
 });
