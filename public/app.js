@@ -923,7 +923,7 @@ async function showWorkerDetail(workerId, keep) {
       <span style="text-align:right">Pago: <b>${fmtMoney(pick(j, 'pagoTrabajador', 'pago_trabajador'))}</b><br><span class="small">Saldo: <b>${fmtMoney(pick(j, 'saldoTrabajador', 'saldo_trabajador'))}</b></span><br>
       <button class="btn-secondary btn-small" type="button" onclick="openJob(${j.id})">Ver carro</button></span></div>`).join('') : '<p class="muted">Sin trabajos activos.</p>'}
     <h3>Sus préstamos</h3>
-    ${myLoans.length ? myLoans.map((l) => `<div class="row-item"><span>${esc(l.persona || '')}</span><b>Saldo: ${fmtMoney(pick(l, 'saldo', 'saldo_prestamo') !== undefined ? pick(l, 'saldo', 'saldo_prestamo') : pick(l, 'monto', 'monto'))}</b></div>`).join('') : '<p class="muted">Sin préstamos.</p>'}
+    ${myLoans.length ? myLoans.map((l) => `<div class="row-item"><span>${esc(fmtDate(pick(l, 'fecha', 'fecha')))}${l.motivo ? ' · ' + esc(l.motivo) : ''}<br><span class="muted small">Préstamo: ${fmtMoney(pick(l, 'monto', 'monto'))}</span></span><b>Saldo: ${fmtMoney(pick(l, 'saldo', 'saldo_prestamo') !== undefined ? pick(l, 'saldo', 'saldo_prestamo') : pick(l, 'monto', 'monto'))}</b></div>`).join('') + `<div class="total-row grand"><span>Total adeudado</span><b>${fmtMoney(saldoPrestamos)}</b></div>` : '<p class="muted">Sin préstamos.</p>'}
   </div>`;
   if (!keep) $('worker-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -945,7 +945,7 @@ function renderLoans() {
     const worker = workerId ? state.workers.find((w) => w.id === workerId) : null;
     return `<div class="card">
       <h3 style="margin:0">${esc(l.persona || (worker ? worker.nombre || worker.name : 'Préstamo'))}</h3>
-      ${worker ? `<p class="line small muted">Trabajador: ${esc(worker.nombre || worker.name)}</p>` : ''}
+      ${l.motivo ? `<p class="line small">Motivo: <b>${esc(l.motivo)}</b></p>` : ''}
       <p class="line small">Fecha: ${esc(fmtDate(pick(l, 'fecha', 'fecha')))}</p>
       <div class="total-row"><span>Monto</span><b>${fmtMoney(pick(l, 'monto', 'monto'))}</b></div>
       ${pagos.map((p) => `<div class="total-row"><span>Abono ${esc(fmtDate(pick(p, 'fecha', 'fecha')))}${p.nota || p.note ? ' · ' + esc(p.nota || p.note) : ''}</span><b>−${fmtMoney(p.monto)} <button class="btn-danger btn-small" type="button" onclick="removeLoanPayment(${p.id})">✕</button></b></div>`).join('')}
@@ -969,6 +969,8 @@ function openLoanForm() {
     <input id="ln-persona" required placeholder="¿A quién se le prestó?">
     <label>Monto (MXN) *</label>
     <input id="ln-monto" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="0">
+    <label>Motivo <span class="opt">(¿para qué se le prestó?)</span></label>
+    <input id="ln-motivo" type="text" maxlength="200" placeholder="Ej. Mensualidad terreno">
     <label>Fecha</label>
     <input id="ln-fecha" type="date" value="${todayISO()}">
     <button class="btn-block" type="submit">Guardar préstamo</button>
@@ -979,7 +981,7 @@ async function saveLoan(e) {
   e.preventDefault();
   const workerId = $('ln-worker').value ? Number($('ln-worker').value) : null;
   try {
-    await api('add-loan', { workerId, persona: $('ln-persona').value.trim(), monto: num($('ln-monto').value), fecha: $('ln-fecha').value || todayISO() });
+    await api('add-loan', { workerId, persona: $('ln-persona').value.trim(), monto: num($('ln-monto').value), motivo: $('ln-motivo').value.trim(), fecha: $('ln-fecha').value || todayISO() });
     closeModal(); toast('Préstamo guardado.'); loadLoans();
   } catch (err) { showError(err.message); }
 }
