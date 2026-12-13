@@ -281,7 +281,7 @@ const fileStore = {
   async getLoan(id) { return loadDb().loans.find(l => l.id === Number(id)) || null; },
   async createLoan(l) {
     const db = loadDb();
-    const row = { id: nextId(db, 'loan'), tallerId: Number(l.tallerId), workerId: l.workerId != null ? Number(l.workerId) : null, persona: l.persona || '', monto: Number(l.monto || 0), fecha: l.fecha || null, createdAt: nowIso() };
+    const row = { id: nextId(db, 'loan'), tallerId: Number(l.tallerId), workerId: l.workerId != null ? Number(l.workerId) : null, persona: l.persona || '', monto: Number(l.monto || 0), motivo: l.motivo || '', fecha: l.fecha || null, createdAt: nowIso() };
     db.loans.push(row); saveDb(db); return row;
   },
   async deleteLoan(id) {
@@ -394,7 +394,7 @@ function mapPhoto(r) { return r ? { id: r.id, jobId: r.job_id != null ? Number(r
 function mapExtra(r) { return r ? { id: r.id, jobId: r.job_id != null ? Number(r.job_id) : null, descripcion: r.descripcion, costo: Number(r.costo || 0), createdAt: r.created_at } : null; }
 function mapAdvance(r) { return r ? { id: r.id, jobId: r.job_id != null ? Number(r.job_id) : null, monto: Number(r.monto || 0), fecha: r.fecha || null, nota: r.nota || '', createdAt: r.created_at } : null; }
 function mapWait(r) { return r ? { id: r.id, jobId: r.job_id != null ? Number(r.job_id) : null, inicio: r.inicio, fin: r.fin || null, createdAt: r.created_at } : null; }
-function mapLoan(r) { return r ? { id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null, workerId: r.worker_id != null ? Number(r.worker_id) : null, persona: r.persona || '', monto: Number(r.monto || 0), fecha: r.fecha || null, createdAt: r.created_at } : null; }
+function mapLoan(r) { return r ? { id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null, workerId: r.worker_id != null ? Number(r.worker_id) : null, persona: r.persona || '', monto: Number(r.monto || 0), motivo: r.motivo || '', fecha: r.fecha || null, createdAt: r.created_at } : null; }
 function mapLoanPayment(r) { return r ? { id: r.id, loanId: r.loan_id != null ? Number(r.loan_id) : null, monto: Number(r.monto || 0), fecha: r.fecha || null, nota: r.nota || '', createdAt: r.created_at } : null; }
 // Pendientes y agendados primero; entre agendados, por fecha de llegada.
 function sortQuotes(rows) {
@@ -759,11 +759,17 @@ const supabaseStore = {
     return mapLoan(data);
   },
   async createLoan(l) {
-    const data = unwrap(await supabase().from('loans').insert({
+    const row = {
       taller_id: Number(l.tallerId), worker_id: l.workerId != null ? Number(l.workerId) : null,
-      persona: l.persona || '', monto: Number(l.monto || 0), fecha: l.fecha || null,
-    }).select().single(), 'Crear préstamo');
-    return mapLoan(data);
+      persona: l.persona || '', monto: Number(l.monto || 0), motivo: l.motivo || '', fecha: l.fecha || null,
+    };
+    let res = await supabase().from('loans').insert(row).select().single();
+    if (res.error && /motivo/i.test(res.error.message || '')) {
+      // Columna motivo aún no migrada: guardar sin ella en vez de fallar.
+      delete row.motivo;
+      res = await supabase().from('loans').insert(row).select().single();
+    }
+    return mapLoan(unwrap(res, 'Crear préstamo'));
   },
   async deleteLoan(id) {
     const { error: payErr } = await supabase().from('loan_payments').delete().eq('loan_id', id);
