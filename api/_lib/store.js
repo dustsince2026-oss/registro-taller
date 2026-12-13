@@ -110,7 +110,7 @@ const fileStore = {
   // ---- Trabajadores ----
   async createWorker(w) {
     const db = loadDb();
-    const row = { id: nextId(db, 'worker'), tallerId: Number(w.tallerId), nombre: w.nombre, activo: w.activo !== false, orden: w.orden != null ? Number(w.orden) : 0, createdAt: nowIso() };
+    const row = { id: nextId(db, 'worker'), tallerId: Number(w.tallerId), nombre: w.nombre, notas: w.notas || '', activo: w.activo !== false, orden: w.orden != null ? Number(w.orden) : 0, createdAt: nowIso() };
     db.workers.push(row); saveDb(db); return row;
   },
   async listWorkers(tallerId) {
@@ -373,7 +373,7 @@ function unwrap(res, what) {
 // jobs y quotes; placas es nullable y nunca obligatoria.
 function mapTaller(r) { return r ? { id: r.id, nombre: r.nombre, codigo: r.codigo, createdAt: r.created_at } : null; }
 function mapUser(r) { return r ? { id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null, name: r.name, email: r.email, passwordHash: r.password_hash, role: r.role, approved: r.approved !== false, createdAt: r.created_at } : null; }
-function mapWorker(r) { return r ? { id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null, nombre: r.nombre, activo: r.activo !== false, orden: r.orden != null ? Number(r.orden) : 0, createdAt: r.created_at } : null; }
+function mapWorker(r) { return r ? { id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null, nombre: r.nombre, notas: r.notas || '', activo: r.activo !== false, orden: r.orden != null ? Number(r.orden) : 0, createdAt: r.created_at } : null; }
 function mapJob(r) {
   return r ? {
     id: r.id, tallerId: r.taller_id != null ? Number(r.taller_id) : null,
@@ -537,10 +537,16 @@ const supabaseStore = {
 
   // ---- Trabajadores ----
   async createWorker(w) {
-    const data = unwrap(await supabase().from('workers').insert({
-      taller_id: Number(w.tallerId), nombre: w.nombre, activo: w.activo !== false, orden: w.orden != null ? Number(w.orden) : 0,
-    }).select().single(), 'Crear trabajador');
-    return mapWorker(data);
+    const row = {
+      taller_id: Number(w.tallerId), nombre: w.nombre, notas: w.notas || '', activo: w.activo !== false, orden: w.orden != null ? Number(w.orden) : 0,
+    };
+    let res = await supabase().from('workers').insert(row).select().single();
+    if (res.error && /notas/i.test(res.error.message || '')) {
+      // Columna notas aún no migrada: guardar sin ella en vez de fallar.
+      delete row.notas;
+      res = await supabase().from('workers').insert(row).select().single();
+    }
+    return mapWorker(unwrap(res, 'Crear trabajador'));
   },
   async listWorkers(tallerId) {
     const data = unwrap(await supabase().from('workers').select().eq('taller_id', tallerId).order('orden').order('id'), 'Listar trabajadores');
@@ -553,10 +559,16 @@ const supabaseStore = {
   async updateWorker(id, patch) {
     const row = {};
     if (patch.nombre !== undefined) row.nombre = patch.nombre;
+    if (patch.notas !== undefined) row.notas = patch.notas;
     if (patch.activo !== undefined) row.activo = !!patch.activo;
     if (patch.orden !== undefined) row.orden = Number(patch.orden);
-    const data = unwrap(await supabase().from('workers').update(row).eq('id', id).select().single(), 'Actualizar trabajador');
-    return mapWorker(data);
+    let res = await supabase().from('workers').update(row).eq('id', id).select().single();
+    if (res.error && /notas/i.test(res.error.message || '')) {
+      // Columna notas aún no migrada: actualizar sin ella en vez de fallar.
+      delete row.notas;
+      res = await supabase().from('workers').update(row).eq('id', id).select().single();
+    }
+    return mapWorker(unwrap(res, 'Actualizar trabajador'));
   },
   async deleteWorker(id) {
     const { count, error } = await supabase().from('workers').delete({ count: 'exact' }).eq('id', id);
