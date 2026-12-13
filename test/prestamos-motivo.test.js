@@ -80,5 +80,5 @@ test('el formulario de préstamo carga trabajadores sin pasar por la pestaña', 
   assert.match(app, /<label>Motivo <span class="opt">\(¿para qué se le prestó\?\)<\/span><\/label>\n    <input id="ln-motivo"/);
   assert.match(app, /<label>Nombre <span class="opt">\(o escríbelo a mano\)<\/span><\/label>/);
   const sw = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-  assert.match(sw, /registro-taller-v8/);
+  assert.match(sw, /registro-taller-v9/);
 });
