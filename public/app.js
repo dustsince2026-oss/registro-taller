@@ -985,21 +985,20 @@ async function openLoanForm() {
   const sinTrabajadores = state.workers.length === 0;
   openModal(`<h2>Agregar préstamo</h2>
   <form onsubmit="saveLoan(event)">
-    <label>Trabajador <span class="opt">(opcional)</span></label>
+    <label>Trabajador</label>
     ${sinTrabajadores
       ? `<p class="empty">Todavía no hay trabajadores dados de alta en este taller.</p>
          <button class="btn-secondary btn-block" type="button" onclick="openWorkerForm(null, 'loan')">+ Agregar trabajador</button>
-         <p class="small muted">O escribe el nombre de la persona abajo y guarda el préstamo igual.</p>`
-      : `<select id="ln-worker" onchange="if(this.value){document.getElementById('ln-persona').value = this.options[this.selectedIndex].text}">
-      <option value="">— Escribir persona —</option>
+         <label>Nombre <span class="opt">(o escríbelo a mano)</span></label>
+         <input id="ln-persona" placeholder="¿A quién se le prestó?">`
+      : `<select id="ln-worker" required>
+      <option value="">— Elige trabajador —</option>
       ${state.workers.map((w) => `<option value="${w.id}">${esc(w.nombre || w.name)}</option>`).join('')}
     </select>`}
-    <label>Persona</label>
-    <input id="ln-persona" required placeholder="¿A quién se le prestó?">
-    <label>Monto (MXN) *</label>
-    <input id="ln-monto" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="0">
     <label>Motivo <span class="opt">(¿para qué se le prestó?)</span></label>
     <input id="ln-motivo" type="text" maxlength="200" placeholder="Ej. Mensualidad terreno">
+    <label>Monto (MXN) *</label>
+    <input id="ln-monto" type="number" min="0.01" step="0.01" inputmode="decimal" required placeholder="0">
     <label>Fecha</label>
     <input id="ln-fecha" type="date" value="${todayISO()}">
     <button class="btn-block" type="submit">Guardar préstamo</button>
@@ -1010,8 +1009,11 @@ async function saveLoan(e) {
   e.preventDefault();
   const workerSel = $('ln-worker');
   const workerId = workerSel && workerSel.value ? Number(workerSel.value) : null;
+  const personaInput = $('ln-persona'); // solo existe si no hay trabajadores dados de alta
+  const persona = personaInput ? personaInput.value.trim() : '';
+  if (!workerId && !persona) { showError(workerSel ? 'Elige el trabajador de la lista.' : 'Escribe el nombre de a quién se le prestó.'); return; }
   try {
-    await api('add-loan', { workerId, persona: $('ln-persona').value.trim(), monto: num($('ln-monto').value), motivo: $('ln-motivo').value.trim(), fecha: $('ln-fecha').value || todayISO() });
+    await api('add-loan', { workerId, persona, monto: num($('ln-monto').value), motivo: $('ln-motivo').value.trim(), fecha: $('ln-fecha').value || todayISO() });
     closeModal(); toast('Préstamo guardado.'); loadLoans();
   } catch (err) { showError(err.message); }
 }
