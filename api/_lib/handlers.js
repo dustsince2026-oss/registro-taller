@@ -748,7 +748,8 @@ async function addLoan(store, user, b) {
     if (!persona) persona = w.nombre;
   }
   if (!persona) throw err(400, 'Escribe a quién se le presta o elige un trabajador.');
-  const loan = await store.createLoan({ tallerId: user.tallerId, workerId, persona, monto, fecha: validDate(b.fecha) || todayStr() });
+  const motivo = cleanStr(b.motivo).slice(0, 200);
+  const loan = await store.createLoan({ tallerId: user.tallerId, workerId, persona, monto, motivo, fecha: validDate(b.fecha) || todayStr() });
   return ok({ loan: await enrichLoan(store, loan) }, 201);
 }
 async function addLoanPayment(store, user, b) {
