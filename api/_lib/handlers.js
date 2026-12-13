@@ -648,7 +648,8 @@ async function addWorker(store, user, b) {
   const nombre = cleanStr(b.nombre);
   if (!nombre) throw err(400, 'Escribe el nombre del trabajador.');
   const workers = await store.listWorkers(user.tallerId);
-  const worker = await store.createWorker({ tallerId: user.tallerId, nombre, activo: true, orden: workers.length });
+  const notas = cleanStr(b.notas).slice(0, 2000);
+  const worker = await store.createWorker({ tallerId: user.tallerId, nombre, notas, activo: true, orden: workers.length });
   return ok({ worker }, 201);
 }
 async function renameWorker(store, user, b) {
@@ -656,7 +657,9 @@ async function renameWorker(store, user, b) {
   const w = await assertWorker(store, user, b.id);
   const nombre = cleanStr(b.nombre);
   if (!nombre) throw err(400, 'Escribe el nombre del trabajador.');
-  const updated = await store.updateWorker(w.id, { nombre });
+  const patch = { nombre };
+  if (b.notas !== undefined) patch.notas = cleanStr(b.notas).slice(0, 2000);
+  const updated = await store.updateWorker(w.id, patch);
   return ok({ worker: updated });
 }
 async function deleteWorker(store, user, b) {
