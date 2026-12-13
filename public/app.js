@@ -890,7 +890,8 @@ function renderWorkers() {
       <p class="line small">Trabajos activos: <b>${activos !== undefined ? activos : '—'}</b> · Pago pendiente: <b>${fmtMoney(pendiente)}</b></p>
       <p class="line small">Adelantos dados: <b>${fmtMoney(adelantos)}</b> · Préstamos: <b>${fmtMoney(prestamos)}</b></p>
       <div class="actions">
-        <button class="btn-secondary btn-small" type="button" onclick="event.stopPropagation(); openWorkerForm(${id})">Renombrar</button>
+        <button class="btn-secondary btn-small" type="button" onclick="event.stopPropagation(); openWorkerNotes(${id})">📝 Notas${w.notas ? ' •' : ''}</button>
+        <button class="btn-secondary btn-small" type="button" onclick="event.stopPropagation(); openWorkerForm(${id})">Editar</button>
         <button class="btn-danger btn-small" type="button" onclick="event.stopPropagation(); deleteWorker(${id})">Borrar</button>
       </div>
     </div>`;
@@ -900,10 +901,12 @@ function renderWorkers() {
 function openWorkerForm(editId, returnTo) {
   state.workerFormReturn = returnTo || null;
   const w = editId ? state.workers.find((x) => x.id === editId) : null;
-  openModal(`<h2>${w ? 'Renombrar trabajador' : 'Agregar trabajador'}</h2>
+  openModal(`<h2>${w ? 'Editar trabajador' : 'Agregar trabajador'}</h2>
   <form onsubmit="saveWorker(event, ${w ? w.id : 'null'})">
     <label>Nombre</label>
     <input id="wk-nombre" required value="${w ? esc(w.nombre || w.name) : ''}" placeholder="Ej. Juan Pérez">
+    <label>Notas <span class="opt">(para recordar algo de este trabajador)</span></label>
+    <textarea id="wk-notas" maxlength="2000" placeholder="Ej. Paga el terreno los días 15. Solo trabaja hasta el sábado a mediodía.">${w ? esc(w.notas || '') : ''}</textarea>
     <button class="btn-block" type="submit">Guardar</button>
     <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cancelar</button>
   </form>`);
@@ -911,14 +914,38 @@ function openWorkerForm(editId, returnTo) {
 async function saveWorker(e, id) {
   e.preventDefault();
   const nombre = $('wk-nombre').value.trim();
+  const notas = $('wk-notas').value.trim();
   try {
-    if (id) await api('rename-worker', { id, nombre });
-    else await api('add-worker', { nombre });
+    if (id) await api('rename-worker', { id, nombre, notas });
+    else await api('add-worker', { nombre, notas });
     toast('Trabajador guardado.');
     await ensureWorkers(true);
     const returnTo = state.workerFormReturn; state.workerFormReturn = null;
     if (returnTo === 'loan') { openLoanForm(); return; }
     closeModal(); loadWorkers();
+  } catch (err) { showError(err.message); }
+}
+function openWorkerNotes(id) {
+  const w = state.workers.find((x) => x.id === id);
+  if (!w) return;
+  openModal(`<h2>Notas de ${esc(w.nombre || w.name)}</h2>
+  <form onsubmit="saveWorkerNotes(event, ${id})">
+    <label>Notas <span class="opt">(solo se ven al picar Notas)</span></label>
+    <textarea id="wk-notas-solo" maxlength="2000" placeholder="Ej. Paga el terreno los días 15. Solo trabaja hasta el sábado a mediodía.">${esc(w.notas || '')}</textarea>
+    <button class="btn-block" type="submit">Guardar notas</button>
+    <button class="btn-secondary btn-block" type="button" onclick="closeModal()">Cerrar</button>
+  </form>`);
+}
+async function saveWorkerNotes(e, id) {
+  e.preventDefault();
+  const w = state.workers.find((x) => x.id === id);
+  if (!w) return;
+  try {
+    await api('rename-worker', { id, nombre: w.nombre || w.name, notas: $('wk-notas-solo').value.trim() });
+    toast('Notas guardadas.');
+    closeModal();
+    await ensureWorkers(true);
+    renderWorkers();
   } catch (err) { showError(err.message); }
 }
 async function deleteWorker(id) {
@@ -940,6 +967,7 @@ async function showWorkerDetail(workerId, keep) {
   $('worker-detail').innerHTML = `<div class="section-box">
     <h2 style="margin-top:0">${esc(w.nombre || w.name)}</h2>
     <p class="small">Pago pendiente: <b>${fmtMoney(pick(w, 'pagoPendiente', 'pago_pendiente'))}</b> · Adelantos dados: <b>${fmtMoney(pick(w, 'adelantosDados', 'adelantos_dados'))}</b> · Saldo de préstamos: <b>${fmtMoney(saldoPrestamos)}</b></p>
+    <button class="btn-secondary btn-block" type="button" onclick="openWorkerNotes(${workerId})">📝 Notas${w.notas ? ' •' : ''}</button>
     <h3>Sus trabajos</h3>
     ${myJobs.length ? myJobs.map((j) => `<div class="row-item"><span>${esc(pick(j, 'clienteNombre', 'cliente_nombre') || '')} — ${esc(pick(j, 'marcaModelo', 'marca_modelo') || '')}<br><span class="muted small">${esc(carIdLabel(j))} · ${esc(ESTADOS[pick(j, 'estado', 'estado')] || '')}</span></span>
       <span style="text-align:right">Pago: <b>${fmtMoney(pick(j, 'pagoTrabajador', 'pago_trabajador'))}</b><br><span class="small">Saldo: <b>${fmtMoney(pick(j, 'saldoTrabajador', 'saldo_trabajador'))}</b></span><br>
